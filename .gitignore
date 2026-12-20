@@ -1,0 +1,8 @@
+/target
+/Carrot Planet
+/Carrot Planet_Recovered
+*_Recovered
+*.log
+*.pdb
+Thumbs.db
+.DS_Store

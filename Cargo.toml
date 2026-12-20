@@ -1,0 +1,31 @@
+[package]
+name = "unity_bp"
+version = "1.0.0"
+edition = "2021"
+description = "UnityBP — Minimal bilingual (EN/HU) Unity build recovery tool by Titusz&AG"
+authors = ["Titusz&AG"]
+
+[[bin]]
+name = "UnityBP"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts"] }
+rfd = "0.15"
+image = { version = "0.25", default-features = false, features = ["png"] }
+lz4_flex = "0.11"
+lzma-rs = "0.3"
+texture2ddecoder = "0.1"
+flate2 = "1"
+ogg = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+walkdir = "2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"
