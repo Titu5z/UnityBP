@@ -12,6 +12,7 @@ pub struct ExportedMesh {
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
     pub uvs: Vec<[f32; 2]>,
+    pub colors: Vec<[f32; 4]>,
     pub tri_indices: Vec<[u32; 3]>,
 }
 
@@ -203,16 +204,17 @@ pub fn extract_mesh_obj(
         }
     }
 
-    // Channel 0 = Position, Channel 1 = Normal, Channel 4 (or 3 in older Unity) = UV0
+    // Channel 0 = Position, Channel 1 = Normal, Channel 3 = Color (Unity 2018+), Channel 4 = UV0
     let pos_ch = channels
         .get(0)
         .filter(|c| c.dimension >= 3)
         .ok_or_else(|| format!("Mesh '{name}': missing vertex position channel"))?;
     let norm_ch = channels.get(1).filter(|c| c.dimension >= 3);
+    let col_ch = channels.get(3).filter(|c| c.dimension == 4);
     let uv_ch = channels
         .get(4)
         .filter(|c| c.dimension >= 2)
-        .or_else(|| channels.get(3).filter(|c| c.dimension >= 2));
+        .or_else(|| channels.get(3).filter(|c| c.dimension == 2));
 
     let mut positions = Vec::with_capacity(vertex_count);
     for i in 0..vertex_count {
@@ -250,6 +252,21 @@ pub fn extract_mesh_obj(
                 uvs.push([v[0], v[1]]);
             } else {
                 uvs.push([0.0, 0.0]);
+            }
+        }
+    }
+
+    let mut colors = Vec::new();
+    if let Some(cc) = col_ch {
+        colors.reserve(vertex_count);
+        for i in 0..vertex_count {
+            let base = stream_offsets[cc.stream as usize]
+                + i * strides[cc.stream as usize]
+                + cc.offset as usize;
+            if let Some(c) = read_vec4_attr(&vertex_data, base, cc.format, unity_major) {
+                colors.push(c);
+            } else {
+                colors.push([1.0, 1.0, 1.0, 1.0]);
             }
         }
     }
@@ -330,6 +347,7 @@ pub fn extract_mesh_obj(
         positions,
         normals,
         uvs,
+        colors,
         tri_indices,
     })
 }
@@ -473,6 +491,30 @@ pub fn render_ascii_fbx(mesh: &ExportedMesh) -> String {
         let _ = writeln!(out, "\t\t}}");
     }
 
+    if mesh.colors.len() == mesh.vertex_count {
+        let c_flat: Vec<String> = mesh
+            .colors
+            .iter()
+            .flat_map(|c| {
+                [
+                    format!("{:.4}", c[0]),
+                    format!("{:.4}", c[1]),
+                    format!("{:.4}", c[2]),
+                    format!("{:.4}", c[3]),
+                ]
+            })
+            .collect();
+        let _ = writeln!(out, "\t\tLayerElementColor: 0 {{");
+        let _ = writeln!(out, "\t\t\tVersion: 101");
+        let _ = writeln!(out, "\t\t\tName: \"Col\"");
+        let _ = writeln!(out, "\t\t\tMappingInformationType: \"ByVertice\"");
+        let _ = writeln!(out, "\t\t\tReferenceInformationType: \"Direct\"");
+        let _ = writeln!(out, "\t\t\tColors: *{} {{", c_flat.len());
+        write_fbx_array(&mut out, &c_flat, "\t\t\t\t");
+        let _ = writeln!(out, "\t\t\t}}");
+        let _ = writeln!(out, "\t\t}}");
+    }
+
     let _ = writeln!(out, "\t\tLayer: 0 {{");
     let _ = writeln!(out, "\t\t\tVersion: 100");
     if mesh.normals.len() == mesh.vertex_count {
@@ -484,6 +526,12 @@ pub fn render_ascii_fbx(mesh: &ExportedMesh) -> String {
     if mesh.uvs.len() == mesh.vertex_count {
         let _ = writeln!(out, "\t\t\tLayerElement:  {{");
         let _ = writeln!(out, "\t\t\t\tType: \"LayerElementUV\"");
+        let _ = writeln!(out, "\t\t\t\tTypedIndex: 0");
+        let _ = writeln!(out, "\t\t\t}}");
+    }
+    if mesh.colors.len() == mesh.vertex_count {
+        let _ = writeln!(out, "\t\t\tLayerElement:  {{");
+        let _ = writeln!(out, "\t\t\t\tType: \"LayerElementColor\"");
         let _ = writeln!(out, "\t\t\t\tTypedIndex: 0");
         let _ = writeln!(out, "\t\t\t}}");
     }
@@ -606,6 +654,38 @@ fn vertex_format_size(fmt: u8, unity_major: u32) -> usize {
             _ => 4,
         }
     }
+}
+
+fn read_vec4_attr(
+    data: &[u8],
+    offset: usize,
+    fmt: u8,
+    unity_major: u32,
+) -> Option<[f32; 4]> {
+    let mut out = [1.0f32; 4];
+    for i in 0..4 {
+        out[i] = if unity_major >= 2019 {
+            match fmt {
+                0 => read_f32_le(data, offset + i * 4)?,
+                1 => f16_to_f32(read_u16_le(data, offset + i * 2)?),
+                2 => (*data.get(offset + i)? as f32) / 255.0,
+                3 => ((*data.get(offset + i)? as i8) as f32 / 127.0).clamp(-1.0, 1.0),
+                4 => (read_u16_le(data, offset + i * 2)? as f32) / 65535.0,
+                5 => (read_i16_le(data, offset + i * 2)? as f32 / 32767.0).clamp(-1.0, 1.0),
+                _ => return None,
+            }
+        } else {
+            match fmt {
+                0 => read_f32_le(data, offset + i * 4)?,
+                1 => f16_to_f32(read_u16_le(data, offset + i * 2)?),
+                _ => return None,
+            }
+        };
+        if !out[i].is_finite() {
+            out[i] = 1.0;
+        }
+    }
+    Some(out)
 }
 
 fn read_vec_attr(

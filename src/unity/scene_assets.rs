@@ -786,15 +786,126 @@ pub fn render_shaderlab(sh: &ParsedShader) -> String {
             }
         }
     }
+    let has_prop = |name: &str| sh.properties.iter().any(|p| p.name == name);
+    let has_tex2d = |name: &str| {
+        sh.properties
+            .iter()
+            .any(|p| p.name == name && p.prop_type == 4 && p.tex_dim != 3 && p.tex_dim != 4)
+    };
+    let has_color = |name: &str| sh.properties.iter().any(|p| p.name == name && p.prop_type == 0);
+    let has_scalar = |name: &str| {
+        sh.properties
+            .iter()
+            .any(|p| p.name == name && (p.prop_type == 2 || p.prop_type == 3))
+    };
+    let tex_prop = if has_tex2d("_BaseMap") {
+        Some("_BaseMap")
+    } else if has_tex2d("_MainTex") {
+        Some("_MainTex")
+    } else {
+        None
+    };
+    let color_prop = if has_color("_BaseColor") {
+        Some("_BaseColor")
+    } else if has_color("_Color") {
+        Some("_Color")
+    } else {
+        None
+    };
+    let has_bump = has_tex2d("_BumpMap");
+    let has_metallic = has_scalar("_Metallic");
+    let smooth_prop = if has_scalar("_Smoothness") {
+        Some("_Smoothness")
+    } else if has_scalar("_Glossiness") {
+        Some("_Glossiness")
+    } else {
+        None
+    };
+    let has_emission = has_color("_EmissionColor");
+    let has_cull = has_scalar("_Cull");
+    let use_vertex_color = sh.name.to_ascii_lowercase().contains("vertex")
+        || has_prop("_Painted")
+        || has_prop("_PatchColor")
+        || has_prop("_BlushColor");
+
     let _ = writeln!(out, "    }}");
     let _ = writeln!(out, "    SubShader");
     let _ = writeln!(out, "    {{");
     let _ = writeln!(out, "        Tags {{ \"RenderType\"=\"Opaque\" }}");
     let _ = writeln!(out, "        LOD 200");
+    if has_cull {
+        let _ = writeln!(out, "        Cull [_Cull]");
+    }
     let _ = writeln!(out, "        CGPROGRAM");
     let _ = writeln!(out, "        #pragma surface surf Standard fullforwardshadows");
-    let _ = writeln!(out, "        struct Input {{ float2 uv_MainTex; }};");
-    let _ = writeln!(out, "        void surf(Input IN, inout SurfaceOutputStandard o) {{ o.Albedo = float3(0.8, 0.8, 0.8); }}");
+    let _ = writeln!(out, "        #pragma target 3.0");
+    if let Some(tp) = tex_prop {
+        let _ = writeln!(out, "        sampler2D {tp};");
+    }
+    if has_bump {
+        let _ = writeln!(out, "        sampler2D _BumpMap;");
+    }
+    if let Some(cp) = color_prop {
+        let _ = writeln!(out, "        fixed4 {cp};");
+    }
+    if has_metallic {
+        let _ = writeln!(out, "        half _Metallic;");
+    }
+    if let Some(sp) = smooth_prop {
+        let _ = writeln!(out, "        half {sp};");
+    }
+    if has_emission {
+        let _ = writeln!(out, "        fixed4 _EmissionColor;");
+    }
+    let _ = writeln!(out, "        struct Input");
+    let _ = writeln!(out, "        {{");
+    if let Some(tp) = tex_prop {
+        let _ = writeln!(out, "            float2 uv{tp};");
+    } else {
+        let _ = writeln!(out, "            float2 uv_MainTex;");
+    }
+    if has_bump {
+        let _ = writeln!(out, "            float2 uv_BumpMap;");
+    }
+    if use_vertex_color {
+        let _ = writeln!(out, "            float4 color : COLOR;");
+    }
+    let _ = writeln!(out, "        }};");
+    let _ = writeln!(out, "        void surf(Input IN, inout SurfaceOutputStandard o)");
+    let _ = writeln!(out, "        {{");
+    match (tex_prop, color_prop) {
+        (Some(tp), Some(cp)) => {
+            let _ = writeln!(out, "            fixed4 c = tex2D({tp}, IN.uv{tp}) * {cp};");
+        }
+        (Some(tp), None) => {
+            let _ = writeln!(out, "            fixed4 c = tex2D({tp}, IN.uv{tp});");
+        }
+        (None, Some(cp)) => {
+            let _ = writeln!(out, "            fixed4 c = {cp};");
+        }
+        (None, None) => {
+            let _ = writeln!(out, "            fixed4 c = fixed4(0.8, 0.8, 0.8, 1.0);");
+        }
+    }
+    if use_vertex_color {
+        let _ = writeln!(out, "            o.Albedo = c.rgb * lerp(float3(1.0, 1.0, 1.0), IN.color.rgb, 0.5);");
+    } else {
+        let _ = writeln!(out, "            o.Albedo = c.rgb;");
+    }
+    if has_bump {
+        let _ = writeln!(out, "            o.Normal = UnpackNormal(tex2D(_BumpMap, IN.uv_BumpMap));");
+    }
+    if has_metallic {
+        let _ = writeln!(out, "            o.Metallic = _Metallic;");
+    }
+    if let Some(sp) = smooth_prop {
+        let _ = writeln!(out, "            o.Smoothness = {sp};");
+    }
+    if has_emission {
+        let _ = writeln!(out, "            o.Emission = _EmissionColor.rgb;");
+    }
+    let _ = writeln!(out, "            o.Alpha = c.a;");
+    let _ = writeln!(out, "        }}");
     let _ = writeln!(out, "        ENDCG");
     let _ = writeln!(out, "    }}");
     let _ = writeln!(out, "    FallBack \"Diffuse\"");

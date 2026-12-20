@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v1.0.5-88C0D0?style=flat-square&labelColor=2E3440" alt="Version" />
+  <img src="https://img.shields.io/badge/version-v1.0.6-88C0D0?style=flat-square&labelColor=2E3440" alt="Version" />
   <img src="https://img.shields.io/badge/platform-Windows%20x64-81A1C1?style=flat-square&labelColor=2E3440" alt="Platform" />
   <img src="https://img.shields.io/badge/language-Rust-A3BE8C?style=flat-square&labelColor=2E3440" alt="Rust" />
   <img src="https://img.shields.io/badge/theme-Nord-5E81AC?style=flat-square&labelColor=2E3440" alt="Nord Theme" />

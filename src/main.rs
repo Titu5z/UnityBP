@@ -379,6 +379,7 @@ mod tests {
         let sl = render_shaderlab(&sh);
         assert!(sl.contains("Shader \"Custom/Test\""));
         assert!(sl.contains("_MainTex (\"Albedo\", 2D) = \"white\" {}"));
+        assert!(sl.contains("tex2D(_MainTex, IN.uv_MainTex)"));
 
         let fbx = render_ascii_fbx(&crate::unity::mesh::ExportedMesh {
             name: "Cube".into(),
@@ -388,10 +389,12 @@ mod tests {
             positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
             normals: vec![[0.0, 0.0, 1.0]; 3],
             uvs: vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
+            colors: vec![[1.0, 0.0, 0.0, 1.0]; 3],
             tri_indices: vec![[0, 1, 2]],
         });
         assert!(fbx.contains("FBXVersion: 7400"));
         assert!(fbx.contains("PolygonVertexIndex: *3"));
+        assert!(fbx.contains("LayerElementColor: 0"));
         assert!(fbx.contains("0,1,-3"));
         assert!(fbx.contains("\"UnitScaleFactor\", \"double\", \"Number\", \"\",1"));
         assert!(fbx.lines().all(|l| l.len() <= 140));
