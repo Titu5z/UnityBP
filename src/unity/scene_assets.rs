@@ -49,6 +49,124 @@ pub struct ParsedMeshRenderer {
 }
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct ParsedSkinnedMeshRenderer {
+    pub path_id: i64,
+    pub game_object: i64,
+    pub materials: Vec<(i32, i64)>,
+    pub mesh_file_id: i32,
+    pub mesh_path_id: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct ParsedBoxCollider {
+    pub game_object: i64,
+    pub enabled: bool,
+    pub is_trigger: bool,
+    pub size: [f32; 3],
+    pub center: [f32; 3],
+}
+
+#[derive(Debug, Clone)]
+pub struct ParsedSphereCollider {
+    pub game_object: i64,
+    pub enabled: bool,
+    pub is_trigger: bool,
+    pub radius: f32,
+    pub center: [f32; 3],
+}
+
+#[derive(Debug, Clone)]
+pub struct ParsedCapsuleCollider {
+    pub game_object: i64,
+    pub enabled: bool,
+    pub is_trigger: bool,
+    pub radius: f32,
+    pub height: f32,
+    pub direction: i32,
+    pub center: [f32; 3],
+}
+
+#[derive(Debug, Clone)]
+pub struct ParsedMeshCollider {
+    pub game_object: i64,
+    pub enabled: bool,
+    pub is_trigger: bool,
+    pub convex: bool,
+    pub mesh_file_id: i32,
+    pub mesh_path_id: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct ParsedRigidbody {
+    pub game_object: i64,
+    pub mass: f32,
+    pub drag: f32,
+    pub angular_drag: f32,
+    pub use_gravity: bool,
+    pub is_kinematic: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct ParsedLight {
+    pub game_object: i64,
+    pub enabled: bool,
+    pub light_type: i32,
+    pub color: [f32; 4],
+    pub intensity: f32,
+    pub range: f32,
+    pub spot_angle: f32,
+}
+
+#[derive(Debug, Clone)]
+pub struct ParsedCamera {
+    pub game_object: i64,
+    pub enabled: bool,
+    pub clear_flags: u32,
+    pub bg_color: [f32; 4],
+}
+
+#[derive(Debug, Clone)]
+pub struct ParsedAudioSource {
+    pub game_object: i64,
+    pub enabled: bool,
+    pub clip_file_id: i32,
+    pub clip_path_id: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct ParsedAnimator {
+    pub game_object: i64,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct ParsedMonoBehaviour {
+    pub path_id: i64,
+    pub game_object: i64,
+    pub enabled: bool,
+    pub script_file_id: i32,
+    pub script_path_id: i64,
+    pub name: String,
+}
+
+#[derive(Debug, Default)]
+pub struct ComponentStore {
+    pub box_colliders: Vec<ParsedBoxCollider>,
+    pub sphere_colliders: Vec<ParsedSphereCollider>,
+    pub capsule_colliders: Vec<ParsedCapsuleCollider>,
+    pub mesh_colliders: Vec<ParsedMeshCollider>,
+    pub rigidbodies: Vec<ParsedRigidbody>,
+    pub lights: Vec<ParsedLight>,
+    pub cameras: Vec<ParsedCamera>,
+    pub audio_sources: Vec<ParsedAudioSource>,
+    pub animators: Vec<ParsedAnimator>,
+    pub skinned_mesh_renderers: Vec<ParsedSkinnedMeshRenderer>,
+    pub mono_behaviours: Vec<ParsedMonoBehaviour>,
+}
+
+#[derive(Debug, Clone)]
 pub struct ParsedMaterialTexEnv {
     pub name: String,
     pub tex_file_id: i32,
@@ -497,28 +615,96 @@ fn find_shader_name(data: &[u8], legacy_name: &str) -> String {
         return legacy_name.to_string();
     }
     // Search for known shader path patterns (e.g. "Custom/...", "Hidden/...", "CarrotPlanet/...")
-    let mut best: Option<String> = None;
+    // Penalize compiler pass names such as ".../SHADOWCASTER" so the real shader name wins!
+    let mut best: Option<(i32, String)> = None;
     let limit = data.len().min(65536);
     let mut pos = 0;
     while pos + 8 < limit {
         let len = u32::from_le_bytes([data[pos], data[pos + 1], data[pos + 2], data[pos + 3]]) as usize;
         if (4..=96).contains(&len) && pos + 4 + len <= data.len() {
             let slice = &data[pos + 4..pos + 4 + len];
-            if slice.contains(&b'/')
-                && slice.iter().all(|&b| b >= 32 && b < 127)
-            {
+            if slice.contains(&b'/') && slice.iter().all(|&b| b >= 32 && b < 127) {
                 let s = String::from_utf8_lossy(slice).into_owned();
-                if !s.contains('<') && !s.contains("  ") && (s.starts_with("Custom/") || s.starts_with("Hidden/") || s.starts_with("Shader Graphs/") || s.starts_with("Universal") || s.starts_with("Sprites/") || s.starts_with("UI/") || s.starts_with("Standard") || s.split('/').count() >= 2) {
-                    if s.split('/').all(|seg| !seg.is_empty() && seg.chars().all(|c| c.is_ascii_alphanumeric() || " _-.".contains(c))) {
-                        best = Some(s);
-                        break;
+                if !s.contains('<')
+                    && !s.contains("  ")
+                    && (s.starts_with("Custom/")
+                        || s.starts_with("Hidden/")
+                        || s.starts_with("Shader Graphs/")
+                        || s.starts_with("Universal")
+                        || s.starts_with("Sprites/")
+                        || s.starts_with("UI/")
+                        || s.starts_with("Standard")
+                        || s.split('/').count() >= 2)
+                    && s.split('/').all(|seg| {
+                        !seg.is_empty()
+                            && seg
+                                .chars()
+                                .all(|c| c.is_ascii_alphanumeric() || " _-.".contains(c))
+                    })
+                {
+                    let segs: Vec<&str> = s.split('/').collect();
+                    let last = segs.last().copied().unwrap_or("");
+                    let last_upper = last.to_ascii_uppercase();
+                    let looks_like_pass = matches!(
+                        last_upper.as_str(),
+                        "SHADOWCASTER"
+                            | "DEPTHONLY"
+                            | "DEPTHNORMALS"
+                            | "DEPTHNORMALSONLY"
+                            | "UNIVERSALFORWARD"
+                            | "UNIVERSALFORWARDONLY"
+                            | "FORWARD"
+                            | "FORWARDBASE"
+                            | "FORWARDADD"
+                            | "GBUFFER"
+                            | "META"
+                            | "MOTIONVECTORS"
+                            | "OUTLINE"
+                            | "PICKING"
+                            | "SCENEPICKINGPASS"
+                            | "SCENESELECTIONPASS"
+                    );
+                    let mut score = 100i32;
+                    if looks_like_pass {
+                        score -= 60;
+                    }
+                    if segs.len() == 2 {
+                        score += 20;
+                    } else if segs.len() > 3 {
+                        score -= 15;
+                    }
+                    if best.as_ref().map(|(bs, _)| score > *bs).unwrap_or(true) {
+                        best = Some((score, s));
                     }
                 }
             }
         }
         pos += 4;
     }
-    best.unwrap_or_else(|| "RecoveredShader".to_string())
+    best.map(|(_, s)| {
+        // Strip trailing known pass suffix as final safeguard (e.g. "CarrotPlanet/Vertex/SHADOWCASTER" -> "CarrotPlanet/Vertex")
+        if let Some((prefix, last)) = s.rsplit_once('/') {
+            let lu = last.to_ascii_uppercase();
+            if prefix.contains('/')
+                && matches!(
+                    lu.as_str(),
+                    "SHADOWCASTER"
+                        | "DEPTHONLY"
+                        | "DEPTHNORMALS"
+                        | "UNIVERSALFORWARD"
+                        | "FORWARDBASE"
+                        | "FORWARDADD"
+                        | "GBUFFER"
+                        | "META"
+                        | "MOTIONVECTORS"
+                )
+            {
+                return prefix.to_string();
+            }
+        }
+        s
+    })
+    .unwrap_or_else(|| "RecoveredShader".to_string())
 }
 
 /// Renders a valid, importable ShaderLab `.shader` file with all recovered `Properties`.
@@ -684,7 +870,9 @@ pub fn save_terrain_outputs(td: &ParsedTerrainData, out_dir: &Path, base_name: &
 }
 
 /// Reconstructs editable Unity `.prefab` YAML hierarchies from parsed GameObjects, Transforms,
-/// MeshFilters, and MeshRenderers, linking recovered `.obj` meshes and `.mat` materials by GUID!
+/// MeshFilters, MeshRenderers, and common physics/audio/lighting/script components, linking
+/// recovered `.obj`/`.fbx` meshes, `.mat` materials, audio clips, and `.cs` scripts by GUID!
+#[allow(clippy::too_many_arguments)]
 pub fn export_prefabs(
     out_dir: &Path,
     source_label: &str,
@@ -692,8 +880,11 @@ pub fn export_prefabs(
     transforms: &HashMap<i64, ParsedTransform>,
     mesh_filters: &HashMap<i64, ParsedMeshFilter>,
     mesh_renderers: &HashMap<i64, ParsedMeshRenderer>,
+    extras: &ComponentStore,
     mesh_guids: &HashMap<i64, String>,
     mat_guids: &HashMap<i64, String>,
+    audio_guids: &HashMap<i64, String>,
+    script_guid_resolver: &dyn Fn(i32, i64) -> Option<String>,
     generate_meta: bool,
 ) -> usize {
     if transforms.is_empty() {
@@ -701,7 +892,6 @@ pub fn export_prefabs(
     }
     let _ = fs::create_dir_all(out_dir);
 
-    // Build reverse map: gameObject -> (MeshFilter, MeshRenderer)
     let mut mf_by_go: HashMap<i64, &ParsedMeshFilter> = HashMap::new();
     for mf in mesh_filters.values() {
         mf_by_go.insert(mf.game_object, mf);
@@ -710,8 +900,11 @@ pub fn export_prefabs(
     for mr in mesh_renderers.values() {
         mr_by_go.insert(mr.game_object, mr);
     }
+    let mut smr_by_go: HashMap<i64, &ParsedSkinnedMeshRenderer> = HashMap::new();
+    for smr in &extras.skinned_mesh_renderers {
+        smr_by_go.insert(smr.game_object, smr);
+    }
 
-    // Roots are transforms whose father == 0 (or whose father isn't present in this file)
     let mut roots: Vec<&ParsedTransform> = transforms
         .values()
         .filter(|tr| tr.father == 0 || !transforms.contains_key(&tr.father))
@@ -722,7 +915,6 @@ pub fn export_prefabs(
     let mut used_names = HashSet::new();
 
     for root in roots {
-        // Collect subtree via DFS (bounded to avoid cyclic corrupt data)
         let mut order: Vec<i64> = Vec::new();
         let mut stack = vec![root.path_id];
         let mut visited = HashSet::new();
@@ -740,14 +932,21 @@ pub fn export_prefabs(
             }
         }
 
-        // Only emit prefabs that have children or a mesh attached (skip empty orphan transforms)
-        let has_mesh = order.iter().any(|tid| {
-            transforms
-                .get(tid)
-                .and_then(|tr| mf_by_go.get(&tr.game_object))
-                .is_some()
+        let has_content = order.iter().any(|tid| {
+            transforms.get(tid).map(|tr| {
+                mf_by_go.contains_key(&tr.game_object)
+                    || smr_by_go.contains_key(&tr.game_object)
+                    || extras.box_colliders.iter().any(|c| c.game_object == tr.game_object)
+                    || extras.sphere_colliders.iter().any(|c| c.game_object == tr.game_object)
+                    || extras.capsule_colliders.iter().any(|c| c.game_object == tr.game_object)
+                    || extras.mesh_colliders.iter().any(|c| c.game_object == tr.game_object)
+                    || extras.lights.iter().any(|c| c.game_object == tr.game_object)
+                    || extras.cameras.iter().any(|c| c.game_object == tr.game_object)
+                    || extras.audio_sources.iter().any(|c| c.game_object == tr.game_object)
+                    || extras.mono_behaviours.iter().any(|c| c.game_object == tr.game_object)
+            }).unwrap_or(false)
         });
-        if order.len() <= 1 && !has_mesh {
+        if order.len() <= 1 && !has_content {
             continue;
         }
 
@@ -763,127 +962,21 @@ pub fn export_prefabs(
             format!("{base}_{}", root.path_id.unsigned_abs() % 100_000)
         };
 
-        // Assign stable positive YAML fileIDs for every GameObject / Transform / MeshFilter / MeshRenderer
-        let mut go_yaml_id: HashMap<i64, u64> = HashMap::new();
-        let mut tr_yaml_id: HashMap<i64, u64> = HashMap::new();
-        let mut mf_yaml_id: HashMap<i64, u64> = HashMap::new();
-        let mut mr_yaml_id: HashMap<i64, u64> = HashMap::new();
-        let mut next_id = 100001u64;
-        for &tid in &order {
-            if let Some(tr) = transforms.get(&tid) {
-                go_yaml_id.insert(tr.game_object, next_id);
-                next_id += 1;
-                tr_yaml_id.insert(tr.path_id, next_id);
-                next_id += 1;
-                if mf_by_go.contains_key(&tr.game_object) {
-                    mf_yaml_id.insert(tr.game_object, next_id);
-                    next_id += 1;
-                }
-                if mr_by_go.contains_key(&tr.game_object) {
-                    mr_yaml_id.insert(tr.game_object, next_id);
-                    next_id += 1;
-                }
-            }
-        }
-
-        let mut y = String::from("%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n");
-        for &tid in &order {
-            let Some(tr) = transforms.get(&tid) else { continue };
-            let Some(go) = game_objects.get(&tr.game_object) else { continue };
-            let gid = go_yaml_id[&go.path_id];
-            let trid = tr_yaml_id[&tr.path_id];
-
-            let _ = writeln!(y, "--- !u!1 &{gid}");
-            let _ = writeln!(y, "GameObject:");
-            let _ = writeln!(y, "  m_ObjectHideFlags: 0");
-            let _ = writeln!(y, "  m_Component:");
-            let _ = writeln!(y, "  - component: {{fileID: {trid}}}");
-            if let Some(&id) = mf_yaml_id.get(&go.path_id) {
-                let _ = writeln!(y, "  - component: {{fileID: {id}}}");
-            }
-            if let Some(&id) = mr_yaml_id.get(&go.path_id) {
-                let _ = writeln!(y, "  - component: {{fileID: {id}}}");
-            }
-            let _ = writeln!(y, "  m_Layer: {}", go.layer);
-            let _ = writeln!(y, "  m_Name: {}", escape_yaml(&go.name));
-            let _ = writeln!(y, "  m_TagString: Untagged");
-            let _ = writeln!(y, "  m_IsActive: {}", if go.is_active { 1 } else { 0 });
-
-            let father_id = if tr.path_id == root.path_id {
-                0
-            } else {
-                tr_yaml_id.get(&tr.father).copied().unwrap_or(0)
-            };
-            let _ = writeln!(y, "--- !u!4 &{trid}");
-            let _ = writeln!(y, "Transform:");
-            let _ = writeln!(y, "  m_ObjectHideFlags: 0");
-            let _ = writeln!(y, "  m_GameObject: {{fileID: {gid}}}");
-            let _ = writeln!(
-                y,
-                "  m_LocalRotation: {{x: {}, y: {}, z: {}, w: {}}}",
-                tr.local_rot[0], tr.local_rot[1], tr.local_rot[2], tr.local_rot[3]
-            );
-            let _ = writeln!(
-                y,
-                "  m_LocalPosition: {{x: {}, y: {}, z: {}}}",
-                tr.local_pos[0], tr.local_pos[1], tr.local_pos[2]
-            );
-            let _ = writeln!(
-                y,
-                "  m_LocalScale: {{x: {}, y: {}, z: {}}}",
-                tr.local_scale[0], tr.local_scale[1], tr.local_scale[2]
-            );
-            if tr.children.is_empty() {
-                let _ = writeln!(y, "  m_Children: []");
-            } else {
-                let _ = writeln!(y, "  m_Children:");
-                for &cid in &tr.children {
-                    if let Some(&cyid) = tr_yaml_id.get(&cid) {
-                        let _ = writeln!(y, "  - {{fileID: {cyid}}}");
-                    }
-                }
-            }
-            let _ = writeln!(y, "  m_Father: {{fileID: {father_id}}}");
-
-            if let (Some(mf), Some(&mfid)) = (mf_by_go.get(&go.path_id), mf_yaml_id.get(&go.path_id)) {
-                let mesh_ref = if mf.mesh_file_id == 0 {
-                    if let Some(mguid) = mesh_guids.get(&mf.mesh_path_id) {
-                        format!("{{fileID: 4300000, guid: {mguid}, type: 3}}")
-                    } else {
-                        "{fileID: 0}".to_string()
-                    }
-                } else {
-                    "{fileID: 0}".to_string()
-                };
-                let _ = writeln!(y, "--- !u!33 &{mfid}");
-                let _ = writeln!(y, "MeshFilter:");
-                let _ = writeln!(y, "  m_ObjectHideFlags: 0");
-                let _ = writeln!(y, "  m_GameObject: {{fileID: {gid}}}");
-                let _ = writeln!(y, "  m_Mesh: {mesh_ref}");
-            }
-
-            if let (Some(mr), Some(&mrid)) = (mr_by_go.get(&go.path_id), mr_yaml_id.get(&go.path_id)) {
-                let _ = writeln!(y, "--- !u!23 &{mrid}");
-                let _ = writeln!(y, "MeshRenderer:");
-                let _ = writeln!(y, "  m_ObjectHideFlags: 0");
-                let _ = writeln!(y, "  m_GameObject: {{fileID: {gid}}}");
-                let _ = writeln!(y, "  m_Enabled: 1");
-                if mr.materials.is_empty() {
-                    let _ = writeln!(y, "  m_Materials: []");
-                } else {
-                    let _ = writeln!(y, "  m_Materials:");
-                    for &(mfid_p, mpid_p) in &mr.materials {
-                        if mfid_p == 0 {
-                            if let Some(mtguid) = mat_guids.get(&mpid_p) {
-                                let _ = writeln!(y, "  - {{fileID: 2100000, guid: {mtguid}, type: 2}}");
-                                continue;
-                            }
-                        }
-                        let _ = writeln!(y, "  - {{fileID: 0}}");
-                    }
-                }
-            }
-        }
+        let y = render_hierarchy_yaml(
+            "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n",
+            &order,
+            Some(root.path_id),
+            game_objects,
+            transforms,
+            &mf_by_go,
+            &mr_by_go,
+            &smr_by_go,
+            extras,
+            mesh_guids,
+            mat_guids,
+            audio_guids,
+            script_guid_resolver,
+        );
 
         let prefab_path = out_dir.join(format!("{file_stem}.prefab"));
         if fs::write(&prefab_path, y).is_ok() {
@@ -901,6 +994,705 @@ pub fn export_prefabs(
     exported
 }
 
+/// Reconstructs a full Unity `.unity` scene YAML file with complete GameObject hierarchies
+/// and all parsed components (meshes, materials, colliders, lights, cameras, audio, scripts).
+#[allow(clippy::too_many_arguments)]
+pub fn write_full_scene_yaml(
+    scene_path: &Path,
+    scene_guid_key: &str,
+    game_objects: &HashMap<i64, ParsedGameObject>,
+    transforms: &HashMap<i64, ParsedTransform>,
+    mesh_filters: &HashMap<i64, ParsedMeshFilter>,
+    mesh_renderers: &HashMap<i64, ParsedMeshRenderer>,
+    extras: &ComponentStore,
+    mesh_guids: &HashMap<i64, String>,
+    mat_guids: &HashMap<i64, String>,
+    audio_guids: &HashMap<i64, String>,
+    script_guid_resolver: &dyn Fn(i32, i64) -> Option<String>,
+) -> Result<(), String> {
+    let header = "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n\
+--- !u!29 &1\nOcclusionCullingSettings:\n  m_ObjectHideFlags: 0\n  serializedVersion: 2\n  m_SceneGUID: 00000000000000000000000000000000\n\
+--- !u!104 &2\nRenderSettings:\n  m_ObjectHideFlags: 0\n  serializedVersion: 10\n  m_Fog: 0\n\
+--- !u!157 &3\nLightmapSettings:\n  m_ObjectHideFlags: 0\n  serializedVersion: 13\n";
+
+    let mut mf_by_go: HashMap<i64, &ParsedMeshFilter> = HashMap::new();
+    for mf in mesh_filters.values() {
+        mf_by_go.insert(mf.game_object, mf);
+    }
+    let mut mr_by_go: HashMap<i64, &ParsedMeshRenderer> = HashMap::new();
+    for mr in mesh_renderers.values() {
+        mr_by_go.insert(mr.game_object, mr);
+    }
+    let mut smr_by_go: HashMap<i64, &ParsedSkinnedMeshRenderer> = HashMap::new();
+    for smr in &extras.skinned_mesh_renderers {
+        smr_by_go.insert(smr.game_object, smr);
+    }
+
+    let mut roots: Vec<&ParsedTransform> = transforms
+        .values()
+        .filter(|tr| tr.father == 0 || !transforms.contains_key(&tr.father))
+        .collect();
+    roots.sort_by_key(|tr| tr.path_id);
+
+    let mut order: Vec<i64> = Vec::new();
+    let mut visited = HashSet::new();
+    for root in roots {
+        let mut stack = vec![root.path_id];
+        while let Some(tid) = stack.pop() {
+            if !visited.insert(tid) || order.len() >= 20_000 {
+                continue;
+            }
+            if let Some(tr) = transforms.get(&tid) {
+                order.push(tid);
+                for &cid in tr.children.iter().rev() {
+                    if transforms.contains_key(&cid) {
+                        stack.push(cid);
+                    }
+                }
+            }
+        }
+    }
+
+    let y = render_hierarchy_yaml(
+        header,
+        &order,
+        None,
+        game_objects,
+        transforms,
+        &mf_by_go,
+        &mr_by_go,
+        &smr_by_go,
+        extras,
+        mesh_guids,
+        mat_guids,
+        audio_guids,
+        script_guid_resolver,
+    );
+    fs::write(scene_path, y).map_err(|e| format!("scene write failed: {e}"))?;
+    write_asset_meta(scene_path, scene_guid_key)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_hierarchy_yaml(
+    header: &str,
+    order: &[i64],
+    force_root_tid: Option<i64>,
+    game_objects: &HashMap<i64, ParsedGameObject>,
+    transforms: &HashMap<i64, ParsedTransform>,
+    mf_by_go: &HashMap<i64, &ParsedMeshFilter>,
+    mr_by_go: &HashMap<i64, &ParsedMeshRenderer>,
+    smr_by_go: &HashMap<i64, &ParsedSkinnedMeshRenderer>,
+    extras: &ComponentStore,
+    mesh_guids: &HashMap<i64, String>,
+    mat_guids: &HashMap<i64, String>,
+    audio_guids: &HashMap<i64, String>,
+    script_guid_resolver: &dyn Fn(i32, i64) -> Option<String>,
+) -> String {
+    let mut go_yaml_id: HashMap<i64, u64> = HashMap::new();
+    let mut tr_yaml_id: HashMap<i64, u64> = HashMap::new();
+    let mut next_id = 100001u64;
+    let mut alloc = || {
+        let id = next_id;
+        next_id += 1;
+        id
+    };
+
+    for &tid in order {
+        if let Some(tr) = transforms.get(&tid) {
+            go_yaml_id.insert(tr.game_object, alloc());
+            tr_yaml_id.insert(tr.path_id, alloc());
+        }
+    }
+
+    let mut y = String::from(header);
+    for &tid in order {
+        let Some(tr) = transforms.get(&tid) else { continue };
+        let Some(go) = game_objects.get(&tr.game_object) else { continue };
+        let gid = go_yaml_id[&go.path_id];
+        let trid = tr_yaml_id[&tr.path_id];
+
+        // Collect all component YAML blocks and IDs for this GameObject
+        let mut comp_ids: Vec<u64> = vec![trid];
+        let mut comp_yaml = String::new();
+
+        if let Some(mf) = mf_by_go.get(&go.path_id) {
+            let cid = alloc();
+            comp_ids.push(cid);
+            let mesh_ref = if mf.mesh_file_id == 0 {
+                mesh_guids
+                    .get(&mf.mesh_path_id)
+                    .map(|g| format!("{{fileID: 4300000, guid: {g}, type: 3}}"))
+                    .unwrap_or_else(|| "{fileID: 0}".to_string())
+            } else {
+                "{fileID: 0}".to_string()
+            };
+            let _ = writeln!(comp_yaml, "--- !u!33 &{cid}");
+            let _ = writeln!(comp_yaml, "MeshFilter:");
+            let _ = writeln!(comp_yaml, "  m_ObjectHideFlags: 0");
+            let _ = writeln!(comp_yaml, "  m_GameObject: {{fileID: {gid}}}");
+            let _ = writeln!(comp_yaml, "  m_Mesh: {mesh_ref}");
+        }
+
+        if let Some(mr) = mr_by_go.get(&go.path_id) {
+            let cid = alloc();
+            comp_ids.push(cid);
+            let _ = writeln!(comp_yaml, "--- !u!23 &{cid}");
+            let _ = writeln!(comp_yaml, "MeshRenderer:");
+            let _ = writeln!(comp_yaml, "  m_ObjectHideFlags: 0");
+            let _ = writeln!(comp_yaml, "  m_GameObject: {{fileID: {gid}}}");
+            let _ = writeln!(comp_yaml, "  m_Enabled: 1");
+            write_material_refs(&mut comp_yaml, &mr.materials, mat_guids);
+        }
+
+        if let Some(smr) = smr_by_go.get(&go.path_id) {
+            let cid = alloc();
+            comp_ids.push(cid);
+            let mesh_ref = if smr.mesh_file_id == 0 {
+                mesh_guids
+                    .get(&smr.mesh_path_id)
+                    .map(|g| format!("{{fileID: 4300000, guid: {g}, type: 3}}"))
+                    .unwrap_or_else(|| "{fileID: 0}".to_string())
+            } else {
+                "{fileID: 0}".to_string()
+            };
+            let _ = writeln!(comp_yaml, "--- !u!137 &{cid}");
+            let _ = writeln!(comp_yaml, "SkinnedMeshRenderer:");
+            let _ = writeln!(comp_yaml, "  m_ObjectHideFlags: 0");
+            let _ = writeln!(comp_yaml, "  m_GameObject: {{fileID: {gid}}}");
+            let _ = writeln!(comp_yaml, "  m_Enabled: 1");
+            let _ = writeln!(comp_yaml, "  m_Mesh: {mesh_ref}");
+            write_material_refs(&mut comp_yaml, &smr.materials, mat_guids);
+        }
+
+        for bc in extras.box_colliders.iter().filter(|c| c.game_object == go.path_id) {
+            let cid = alloc();
+            comp_ids.push(cid);
+            let _ = writeln!(comp_yaml, "--- !u!65 &{cid}");
+            let _ = writeln!(comp_yaml, "BoxCollider:");
+            let _ = writeln!(comp_yaml, "  m_ObjectHideFlags: 0");
+            let _ = writeln!(comp_yaml, "  m_GameObject: {{fileID: {gid}}}");
+            let _ = writeln!(comp_yaml, "  m_IsTrigger: {}", if bc.is_trigger { 1 } else { 0 });
+            let _ = writeln!(comp_yaml, "  m_Enabled: {}", if bc.enabled { 1 } else { 0 });
+            let _ = writeln!(comp_yaml, "  m_Size: {{x: {}, y: {}, z: {}}}", bc.size[0], bc.size[1], bc.size[2]);
+            let _ = writeln!(comp_yaml, "  m_Center: {{x: {}, y: {}, z: {}}}", bc.center[0], bc.center[1], bc.center[2]);
+        }
+
+        for sc in extras.sphere_colliders.iter().filter(|c| c.game_object == go.path_id) {
+            let cid = alloc();
+            comp_ids.push(cid);
+            let _ = writeln!(comp_yaml, "--- !u!135 &{cid}");
+            let _ = writeln!(comp_yaml, "SphereCollider:");
+            let _ = writeln!(comp_yaml, "  m_ObjectHideFlags: 0");
+            let _ = writeln!(comp_yaml, "  m_GameObject: {{fileID: {gid}}}");
+            let _ = writeln!(comp_yaml, "  m_IsTrigger: {}", if sc.is_trigger { 1 } else { 0 });
+            let _ = writeln!(comp_yaml, "  m_Enabled: {}", if sc.enabled { 1 } else { 0 });
+            let _ = writeln!(comp_yaml, "  m_Radius: {}", sc.radius);
+            let _ = writeln!(comp_yaml, "  m_Center: {{x: {}, y: {}, z: {}}}", sc.center[0], sc.center[1], sc.center[2]);
+        }
+
+        for cc in extras.capsule_colliders.iter().filter(|c| c.game_object == go.path_id) {
+            let cid = alloc();
+            comp_ids.push(cid);
+            let _ = writeln!(comp_yaml, "--- !u!136 &{cid}");
+            let _ = writeln!(comp_yaml, "CapsuleCollider:");
+            let _ = writeln!(comp_yaml, "  m_ObjectHideFlags: 0");
+            let _ = writeln!(comp_yaml, "  m_GameObject: {{fileID: {gid}}}");
+            let _ = writeln!(comp_yaml, "  m_IsTrigger: {}", if cc.is_trigger { 1 } else { 0 });
+            let _ = writeln!(comp_yaml, "  m_Enabled: {}", if cc.enabled { 1 } else { 0 });
+            let _ = writeln!(comp_yaml, "  m_Radius: {}", cc.radius);
+            let _ = writeln!(comp_yaml, "  m_Height: {}", cc.height);
+            let _ = writeln!(comp_yaml, "  m_Direction: {}", cc.direction);
+            let _ = writeln!(comp_yaml, "  m_Center: {{x: {}, y: {}, z: {}}}", cc.center[0], cc.center[1], cc.center[2]);
+        }
+
+        for mc in extras.mesh_colliders.iter().filter(|c| c.game_object == go.path_id) {
+            let cid = alloc();
+            comp_ids.push(cid);
+            let mesh_ref = if mc.mesh_file_id == 0 {
+                mesh_guids
+                    .get(&mc.mesh_path_id)
+                    .map(|g| format!("{{fileID: 4300000, guid: {g}, type: 3}}"))
+                    .unwrap_or_else(|| "{fileID: 0}".to_string())
+            } else {
+                "{fileID: 0}".to_string()
+            };
+            let _ = writeln!(comp_yaml, "--- !u!64 &{cid}");
+            let _ = writeln!(comp_yaml, "MeshCollider:");
+            let _ = writeln!(comp_yaml, "  m_ObjectHideFlags: 0");
+            let _ = writeln!(comp_yaml, "  m_GameObject: {{fileID: {gid}}}");
+            let _ = writeln!(comp_yaml, "  m_IsTrigger: {}", if mc.is_trigger { 1 } else { 0 });
+            let _ = writeln!(comp_yaml, "  m_Enabled: {}", if mc.enabled { 1 } else { 0 });
+            let _ = writeln!(comp_yaml, "  m_Convex: {}", if mc.convex { 1 } else { 0 });
+            let _ = writeln!(comp_yaml, "  m_Mesh: {mesh_ref}");
+        }
+
+        for rb in extras.rigidbodies.iter().filter(|c| c.game_object == go.path_id) {
+            let cid = alloc();
+            comp_ids.push(cid);
+            let _ = writeln!(comp_yaml, "--- !u!54 &{cid}");
+            let _ = writeln!(comp_yaml, "Rigidbody:");
+            let _ = writeln!(comp_yaml, "  m_ObjectHideFlags: 0");
+            let _ = writeln!(comp_yaml, "  m_GameObject: {{fileID: {gid}}}");
+            let _ = writeln!(comp_yaml, "  m_Mass: {}", rb.mass);
+            let _ = writeln!(comp_yaml, "  m_LinearDamping: {}", rb.drag);
+            let _ = writeln!(comp_yaml, "  m_AngularDamping: {}", rb.angular_drag);
+            let _ = writeln!(comp_yaml, "  m_UseGravity: {}", if rb.use_gravity { 1 } else { 0 });
+            let _ = writeln!(comp_yaml, "  m_IsKinematic: {}", if rb.is_kinematic { 1 } else { 0 });
+        }
+
+        for lt in extras.lights.iter().filter(|c| c.game_object == go.path_id) {
+            let cid = alloc();
+            comp_ids.push(cid);
+            let _ = writeln!(comp_yaml, "--- !u!108 &{cid}");
+            let _ = writeln!(comp_yaml, "Light:");
+            let _ = writeln!(comp_yaml, "  m_ObjectHideFlags: 0");
+            let _ = writeln!(comp_yaml, "  m_GameObject: {{fileID: {gid}}}");
+            let _ = writeln!(comp_yaml, "  m_Enabled: {}", if lt.enabled { 1 } else { 0 });
+            let _ = writeln!(comp_yaml, "  m_Type: {}", lt.light_type);
+            let _ = writeln!(comp_yaml, "  m_Color: {{r: {}, g: {}, b: {}, a: {}}}", lt.color[0], lt.color[1], lt.color[2], lt.color[3]);
+            let _ = writeln!(comp_yaml, "  m_Intensity: {}", lt.intensity);
+            let _ = writeln!(comp_yaml, "  m_Range: {}", lt.range);
+            let _ = writeln!(comp_yaml, "  m_SpotAngle: {}", lt.spot_angle);
+        }
+
+        for cam in extras.cameras.iter().filter(|c| c.game_object == go.path_id) {
+            let cid = alloc();
+            comp_ids.push(cid);
+            let _ = writeln!(comp_yaml, "--- !u!20 &{cid}");
+            let _ = writeln!(comp_yaml, "Camera:");
+            let _ = writeln!(comp_yaml, "  m_ObjectHideFlags: 0");
+            let _ = writeln!(comp_yaml, "  m_GameObject: {{fileID: {gid}}}");
+            let _ = writeln!(comp_yaml, "  m_Enabled: {}", if cam.enabled { 1 } else { 0 });
+            let _ = writeln!(comp_yaml, "  m_ClearFlags: {}", cam.clear_flags);
+            let _ = writeln!(comp_yaml, "  m_BackGroundColor: {{r: {}, g: {}, b: {}, a: {}}}", cam.bg_color[0], cam.bg_color[1], cam.bg_color[2], cam.bg_color[3]);
+        }
+
+        for au in extras.audio_sources.iter().filter(|c| c.game_object == go.path_id) {
+            let cid = alloc();
+            comp_ids.push(cid);
+            let clip_ref = if au.clip_file_id == 0 {
+                audio_guids
+                    .get(&au.clip_path_id)
+                    .map(|g| format!("{{fileID: 8300000, guid: {g}, type: 3}}"))
+                    .unwrap_or_else(|| "{fileID: 0}".to_string())
+            } else {
+                "{fileID: 0}".to_string()
+            };
+            let _ = writeln!(comp_yaml, "--- !u!82 &{cid}");
+            let _ = writeln!(comp_yaml, "AudioSource:");
+            let _ = writeln!(comp_yaml, "  m_ObjectHideFlags: 0");
+            let _ = writeln!(comp_yaml, "  m_GameObject: {{fileID: {gid}}}");
+            let _ = writeln!(comp_yaml, "  m_Enabled: {}", if au.enabled { 1 } else { 0 });
+            let _ = writeln!(comp_yaml, "  m_audioClip: {clip_ref}");
+        }
+
+        for anim in extras.animators.iter().filter(|c| c.game_object == go.path_id) {
+            let cid = alloc();
+            comp_ids.push(cid);
+            let _ = writeln!(comp_yaml, "--- !u!95 &{cid}");
+            let _ = writeln!(comp_yaml, "Animator:");
+            let _ = writeln!(comp_yaml, "  m_ObjectHideFlags: 0");
+            let _ = writeln!(comp_yaml, "  m_GameObject: {{fileID: {gid}}}");
+            let _ = writeln!(comp_yaml, "  m_Enabled: {}", if anim.enabled { 1 } else { 0 });
+        }
+
+        for mb in extras.mono_behaviours.iter().filter(|c| c.game_object == go.path_id) {
+            if let Some(sguid) = script_guid_resolver(mb.script_file_id, mb.script_path_id) {
+                let cid = alloc();
+                comp_ids.push(cid);
+                let _ = writeln!(comp_yaml, "--- !u!114 &{cid}");
+                let _ = writeln!(comp_yaml, "MonoBehaviour:");
+                let _ = writeln!(comp_yaml, "  m_ObjectHideFlags: 0");
+                let _ = writeln!(comp_yaml, "  m_GameObject: {{fileID: {gid}}}");
+                let _ = writeln!(comp_yaml, "  m_Enabled: {}", if mb.enabled { 1 } else { 0 });
+                let _ = writeln!(comp_yaml, "  m_Script: {{fileID: 11500000, guid: {sguid}, type: 3}}");
+                let _ = writeln!(comp_yaml, "  m_Name: {}", escape_yaml(&mb.name));
+            }
+        }
+
+        let _ = writeln!(y, "--- !u!1 &{gid}");
+        let _ = writeln!(y, "GameObject:");
+        let _ = writeln!(y, "  m_ObjectHideFlags: 0");
+        let _ = writeln!(y, "  m_Component:");
+        for id in comp_ids {
+            let _ = writeln!(y, "  - component: {{fileID: {id}}}");
+        }
+        let _ = writeln!(y, "  m_Layer: {}", go.layer);
+        let _ = writeln!(y, "  m_Name: {}", escape_yaml(&go.name));
+        let _ = writeln!(y, "  m_TagString: Untagged");
+        let _ = writeln!(y, "  m_IsActive: {}", if go.is_active { 1 } else { 0 });
+
+        let father_id = if force_root_tid == Some(tr.path_id) {
+            0
+        } else {
+            tr_yaml_id.get(&tr.father).copied().unwrap_or(0)
+        };
+        let _ = writeln!(y, "--- !u!4 &{trid}");
+        let _ = writeln!(y, "Transform:");
+        let _ = writeln!(y, "  m_ObjectHideFlags: 0");
+        let _ = writeln!(y, "  m_GameObject: {{fileID: {gid}}}");
+        let _ = writeln!(
+            y,
+            "  m_LocalRotation: {{x: {}, y: {}, z: {}, w: {}}}",
+            tr.local_rot[0], tr.local_rot[1], tr.local_rot[2], tr.local_rot[3]
+        );
+        let _ = writeln!(
+            y,
+            "  m_LocalPosition: {{x: {}, y: {}, z: {}}}",
+            tr.local_pos[0], tr.local_pos[1], tr.local_pos[2]
+        );
+        let _ = writeln!(
+            y,
+            "  m_LocalScale: {{x: {}, y: {}, z: {}}}",
+            tr.local_scale[0], tr.local_scale[1], tr.local_scale[2]
+        );
+        if tr.children.is_empty() {
+            let _ = writeln!(y, "  m_Children: []");
+        } else {
+            let _ = writeln!(y, "  m_Children:");
+            for &cid in &tr.children {
+                if let Some(&cyid) = tr_yaml_id.get(&cid) {
+                    let _ = writeln!(y, "  - {{fileID: {cyid}}}");
+                }
+            }
+        }
+        let _ = writeln!(y, "  m_Father: {{fileID: {father_id}}}");
+        y.push_str(&comp_yaml);
+    }
+    y
+}
+
+fn write_material_refs(
+    out: &mut String,
+    materials: &[(i32, i64)],
+    mat_guids: &HashMap<i64, String>,
+) {
+    if materials.is_empty() {
+        let _ = writeln!(out, "  m_Materials: []");
+    } else {
+        let _ = writeln!(out, "  m_Materials:");
+        for &(mfid_p, mpid_p) in materials {
+            if mfid_p == 0 {
+                if let Some(mtguid) = mat_guids.get(&mpid_p) {
+                    let _ = writeln!(out, "  - {{fileID: 2100000, guid: {mtguid}, type: 2}}");
+                    continue;
+                }
+            }
+            let _ = writeln!(out, "  - {{fileID: 0}}");
+        }
+    }
+}
+
+pub fn parse_box_collider(data: &[u8], big_endian: bool, u_maj: u32, u_min: u32) -> Result<ParsedBoxCollider, String> {
+    let mut r = BinaryReader::new(data, big_endian);
+    let (_, game_object) = read_pptr(&mut r)?;
+    let _mat = read_pptr(&mut r)?;
+    if u_maj > 2022 || (u_maj == 2022 && u_min >= 2) {
+        let _ = r.skip(12); // m_IncludeLayers, m_ExcludeLayers, m_LayerOverridePriority
+        let is_trigger = r.read_bool()?;
+        let _provides_contacts = r.read_bool()?;
+        r.align4()?;
+        let enabled = r.read_bool().unwrap_or(true);
+        r.align4()?;
+        let sx = r.read_f32()?;
+        let sy = r.read_f32()?;
+        let sz = r.read_f32()?;
+        let cx = r.read_f32().unwrap_or(0.0);
+        let cy = r.read_f32().unwrap_or(0.0);
+        let cz = r.read_f32().unwrap_or(0.0);
+        Ok(ParsedBoxCollider {
+            game_object,
+            enabled,
+            is_trigger,
+            size: [clean_pos(sx, 1.0), clean_pos(sy, 1.0), clean_pos(sz, 1.0)],
+            center: [clean_fin(cx), clean_fin(cy), clean_fin(cz)],
+        })
+    } else {
+        let is_trigger = r.read_bool()?;
+        r.align4()?;
+        let enabled = r.read_bool().unwrap_or(true);
+        r.align4()?;
+        let sx = r.read_f32()?;
+        let sy = r.read_f32()?;
+        let sz = r.read_f32()?;
+        let cx = r.read_f32().unwrap_or(0.0);
+        let cy = r.read_f32().unwrap_or(0.0);
+        let cz = r.read_f32().unwrap_or(0.0);
+        Ok(ParsedBoxCollider {
+            game_object,
+            enabled,
+            is_trigger,
+            size: [clean_pos(sx, 1.0), clean_pos(sy, 1.0), clean_pos(sz, 1.0)],
+            center: [clean_fin(cx), clean_fin(cy), clean_fin(cz)],
+        })
+    }
+}
+
+pub fn parse_sphere_collider(data: &[u8], big_endian: bool, u_maj: u32, u_min: u32) -> Result<ParsedSphereCollider, String> {
+    let mut r = BinaryReader::new(data, big_endian);
+    let (_, game_object) = read_pptr(&mut r)?;
+    let _mat = read_pptr(&mut r)?;
+    let is_trigger = if u_maj > 2022 || (u_maj == 2022 && u_min >= 2) {
+        let _ = r.skip(12);
+        let t = r.read_bool()?;
+        let _provides = r.read_bool()?;
+        t
+    } else {
+        r.read_bool()?
+    };
+    r.align4()?;
+    let enabled = r.read_bool().unwrap_or(true);
+    r.align4()?;
+    let radius = clean_pos(r.read_f32()?, 0.5);
+    let cx = clean_fin(r.read_f32().unwrap_or(0.0));
+    let cy = clean_fin(r.read_f32().unwrap_or(0.0));
+    let cz = clean_fin(r.read_f32().unwrap_or(0.0));
+    Ok(ParsedSphereCollider { game_object, enabled, is_trigger, radius, center: [cx, cy, cz] })
+}
+
+pub fn parse_capsule_collider(data: &[u8], big_endian: bool, u_maj: u32, u_min: u32) -> Result<ParsedCapsuleCollider, String> {
+    let mut r = BinaryReader::new(data, big_endian);
+    let (_, game_object) = read_pptr(&mut r)?;
+    let _mat = read_pptr(&mut r)?;
+    let is_trigger = if u_maj > 2022 || (u_maj == 2022 && u_min >= 2) {
+        let _ = r.skip(12);
+        let t = r.read_bool()?;
+        let _p = r.read_bool()?;
+        t
+    } else {
+        r.read_bool()?
+    };
+    r.align4()?;
+    let enabled = r.read_bool().unwrap_or(true);
+    r.align4()?;
+    let radius = clean_pos(r.read_f32()?, 0.5);
+    let height = clean_pos(r.read_f32()?, 2.0);
+    let direction = r.read_i32().unwrap_or(1).clamp(0, 2);
+    let cx = clean_fin(r.read_f32().unwrap_or(0.0));
+    let cy = clean_fin(r.read_f32().unwrap_or(0.0));
+    let cz = clean_fin(r.read_f32().unwrap_or(0.0));
+    Ok(ParsedCapsuleCollider { game_object, enabled, is_trigger, radius, height, direction, center: [cx, cy, cz] })
+}
+
+pub fn parse_mesh_collider(data: &[u8], big_endian: bool, u_maj: u32, u_min: u32) -> Result<ParsedMeshCollider, String> {
+    let mut r = BinaryReader::new(data, big_endian);
+    let (_, game_object) = read_pptr(&mut r)?;
+    let _mat = read_pptr(&mut r)?;
+    let is_trigger = if u_maj > 2022 || (u_maj == 2022 && u_min >= 2) {
+        let _ = r.skip(12);
+        let t = r.read_bool()?;
+        let _p = r.read_bool()?;
+        t
+    } else {
+        r.read_bool()?
+    };
+    r.align4()?;
+    let enabled = r.read_bool().unwrap_or(true);
+    r.align4()?;
+    let convex = r.read_bool().unwrap_or(false);
+    r.align4()?;
+    let _cooking = r.read_i32().unwrap_or(0);
+    let (mesh_file_id, mesh_path_id) = read_pptr(&mut r).unwrap_or((0, 0));
+    Ok(ParsedMeshCollider { game_object, enabled, is_trigger, convex, mesh_file_id, mesh_path_id })
+}
+
+pub fn parse_rigidbody(data: &[u8], big_endian: bool) -> Result<ParsedRigidbody, String> {
+    let mut r = BinaryReader::new(data, big_endian);
+    let (_, game_object) = read_pptr(&mut r)?;
+    let mass = clean_pos(r.read_f32()?, 1.0);
+    let drag = clean_fin(r.read_f32().unwrap_or(0.0));
+    let angular_drag = clean_fin(r.read_f32().unwrap_or(0.05));
+    let use_gravity = r.read_bool().unwrap_or(true);
+    let is_kinematic = r.read_bool().unwrap_or(false);
+    Ok(ParsedRigidbody { game_object, mass, drag, angular_drag, use_gravity, is_kinematic })
+}
+
+pub fn parse_light(data: &[u8], big_endian: bool) -> Result<ParsedLight, String> {
+    let mut r = BinaryReader::new(data, big_endian);
+    let (_, game_object) = read_pptr(&mut r)?;
+    let enabled = r.read_bool().unwrap_or(true);
+    r.align4()?;
+    let light_type = r.read_i32().unwrap_or(2).clamp(0, 4);
+    let cr = clean_fin(r.read_f32().unwrap_or(1.0));
+    let cg = clean_fin(r.read_f32().unwrap_or(1.0));
+    let cb = clean_fin(r.read_f32().unwrap_or(1.0));
+    let ca = clean_fin(r.read_f32().unwrap_or(1.0));
+    let intensity = clean_pos(r.read_f32().unwrap_or(1.0), 1.0);
+    let range = clean_pos(r.read_f32().unwrap_or(10.0), 10.0);
+    let spot_angle = clean_pos(r.read_f32().unwrap_or(30.0), 30.0);
+    Ok(ParsedLight { game_object, enabled, light_type, color: [cr, cg, cb, ca], intensity, range, spot_angle })
+}
+
+pub fn parse_camera(data: &[u8], big_endian: bool) -> Result<ParsedCamera, String> {
+    let mut r = BinaryReader::new(data, big_endian);
+    let (_, game_object) = read_pptr(&mut r)?;
+    let enabled = r.read_bool().unwrap_or(true);
+    r.align4()?;
+    let clear_flags = r.read_u32().unwrap_or(1);
+    let br = clean_fin(r.read_f32().unwrap_or(0.19));
+    let bg = clean_fin(r.read_f32().unwrap_or(0.30));
+    let bb = clean_fin(r.read_f32().unwrap_or(0.47));
+    let ba = clean_fin(r.read_f32().unwrap_or(0.0));
+    Ok(ParsedCamera { game_object, enabled, clear_flags, bg_color: [br, bg, bb, ba] })
+}
+
+pub fn parse_audio_source(data: &[u8], big_endian: bool) -> Result<ParsedAudioSource, String> {
+    let mut r = BinaryReader::new(data, big_endian);
+    let (_, game_object) = read_pptr(&mut r)?;
+    let enabled = r.read_bool().unwrap_or(true);
+    r.align4()?;
+    let _mixer_group = read_pptr(&mut r).unwrap_or((0, 0));
+    let (clip_file_id, clip_path_id) = read_pptr(&mut r).unwrap_or((0, 0));
+    Ok(ParsedAudioSource { game_object, enabled, clip_file_id, clip_path_id })
+}
+
+pub fn parse_animator(data: &[u8], big_endian: bool) -> Result<ParsedAnimator, String> {
+    let mut r = BinaryReader::new(data, big_endian);
+    let (_, game_object) = read_pptr(&mut r)?;
+    let enabled = r.read_bool().unwrap_or(true);
+    Ok(ParsedAnimator { game_object, enabled })
+}
+
+pub fn parse_skinned_mesh_renderer(
+    data: &[u8],
+    big_endian: bool,
+    path_id: i64,
+    valid_material_ids: &HashSet<i64>,
+    valid_mesh_ids: &HashSet<i64>,
+) -> Result<ParsedSkinnedMeshRenderer, String> {
+    let mr = parse_mesh_renderer(data, big_endian, path_id, valid_material_ids)?;
+    let mut mesh_file_id = 0;
+    let mut mesh_path_id = 0;
+    let max_scan = data.len().saturating_sub(12).min(512);
+    for off in (0x60..=max_scan).step_by(4) {
+        let mut sr = BinaryReader::new(data, big_endian);
+        if sr.seek(off).is_err() {
+            break;
+        }
+        if let Ok((fid, pid)) = read_pptr(&mut sr) {
+            if fid == 0 && valid_mesh_ids.contains(&pid) {
+                mesh_file_id = fid;
+                mesh_path_id = pid;
+                break;
+            }
+        }
+    }
+    Ok(ParsedSkinnedMeshRenderer {
+        path_id,
+        game_object: mr.game_object,
+        materials: mr.materials,
+        mesh_file_id,
+        mesh_path_id,
+    })
+}
+
+pub fn parse_mono_behaviour(data: &[u8], big_endian: bool, path_id: i64) -> Result<ParsedMonoBehaviour, String> {
+    let mut r = BinaryReader::new(data, big_endian);
+    let (_, game_object) = read_pptr(&mut r)?;
+    let enabled = r.read_bool().unwrap_or(true);
+    r.align4()?;
+    let (script_file_id, script_path_id) = read_pptr(&mut r)?;
+    let name = r.read_aligned_string().unwrap_or_default();
+    Ok(ParsedMonoBehaviour {
+        path_id,
+        game_object,
+        enabled,
+        script_file_id,
+        script_path_id,
+        name,
+    })
+}
+
+fn clean_fin(v: f32) -> f32 {
+    if v.is_finite() { v } else { 0.0 }
+}
+
+fn clean_pos(v: f32, def: f32) -> f32 {
+    if v.is_finite() && v > 0.0 { v } else { def }
+}
+
 fn escape_yaml(s: &str) -> String {
     s.replace('\n', " ").replace('\r', "").replace(':', "_")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shader_name_strips_pass_suffix_and_prefers_real_name() {
+        let mut buf = Vec::new();
+        let push_str = |b: &mut Vec<u8>, s: &str| {
+            b.extend_from_slice(&(s.len() as u32).to_le_bytes());
+            b.extend_from_slice(s.as_bytes());
+            while b.len() % 4 != 0 {
+                b.push(0);
+            }
+        };
+        push_str(&mut buf, "CarrotPlanet/Vertex/SHADOWCASTER");
+        assert_eq!(find_shader_name(&buf, ""), "CarrotPlanet/Vertex");
+
+        push_str(&mut buf, "CarrotPlanet/Vertex");
+        assert_eq!(find_shader_name(&buf, ""), "CarrotPlanet/Vertex");
+    }
+
+    #[test]
+    fn scene_and_collider_yaml_roundtrip_smoke() {
+        let mut gos = HashMap::new();
+        gos.insert(
+            1,
+            ParsedGameObject {
+                path_id: 1,
+                name: "Crate".into(),
+                layer: 0,
+                tag: 0,
+                is_active: true,
+                components: vec![(0, 2), (0, 3)],
+            },
+        );
+        let mut trs = HashMap::new();
+        trs.insert(
+            2,
+            ParsedTransform {
+                path_id: 2,
+                game_object: 1,
+                local_rot: [0.0, 0.0, 0.0, 1.0],
+                local_pos: [1.0, 2.0, 3.0],
+                local_scale: [1.0, 1.0, 1.0],
+                children: vec![],
+                father: 0,
+            },
+        );
+        let mut extras = ComponentStore::default();
+        extras.box_colliders.push(ParsedBoxCollider {
+            game_object: 1,
+            enabled: true,
+            is_trigger: false,
+            size: [1.0, 2.0, 3.0],
+            center: [0.0, 0.5, 0.0],
+        });
+        let mesh_g = HashMap::new();
+        let mat_g = HashMap::new();
+        let aud_g = HashMap::new();
+        let resolver = |_: i32, _: i64| None;
+
+        let out = render_hierarchy_yaml(
+            "%YAML 1.1\n",
+            &[2],
+            None,
+            &gos,
+            &trs,
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &extras,
+            &mesh_g,
+            &mat_g,
+            &aud_g,
+            &resolver,
+        );
+        assert!(out.contains("BoxCollider:"));
+        assert!(out.contains("m_Size: {x: 1, y: 2, z: 3}"));
+        assert!(out.contains("m_LocalPosition: {x: 1, y: 2, z: 3}"));
+    }
 }

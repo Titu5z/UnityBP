@@ -21,14 +21,17 @@ use crate::unity::bundle::parse_unityfs;
 use crate::unity::il2cpp::parse_il2cpp_metadata;
 use crate::unity::meta::{
     deterministic_guid, finalize_assets_directory, sanitize_filename, scaffold_unity_project,
-    write_asset_meta, write_model_meta, write_recovery_report, write_scene_yaml,
+    write_asset_meta, write_model_meta, write_recovery_report,
 };
 use crate::unity::mono::{is_user_assembly, parse_dotnet_assembly, render_cs_stub, run_ilspycmd};
 use crate::unity::scene_assets::{
-    export_prefabs, parse_game_object, parse_material, parse_mesh_filter, parse_mesh_renderer,
-    parse_shader, parse_terrain_data, parse_transform, render_shaderlab, save_terrain_outputs,
-    write_rich_material_yaml, ParsedGameObject, ParsedMaterial, ParsedMeshFilter,
-    ParsedMeshRenderer, ParsedTransform,
+    export_prefabs, parse_animator, parse_audio_source, parse_box_collider, parse_camera,
+    parse_capsule_collider, parse_game_object, parse_light, parse_material, parse_mesh_collider,
+    parse_mesh_filter, parse_mesh_renderer, parse_mono_behaviour, parse_rigidbody, parse_shader,
+    parse_skinned_mesh_renderer, parse_sphere_collider, parse_terrain_data, parse_transform,
+    render_shaderlab, save_terrain_outputs, write_full_scene_yaml, write_rich_material_yaml,
+    ComponentStore, ParsedGameObject, ParsedMaterial, ParsedMeshFilter, ParsedMeshRenderer,
+    ParsedTransform,
 };
 use crate::unity::sprite_anim::{
     decode_animation_clip, group_sprites_by_texture, parse_sprite, write_decoded_animation_yaml,
@@ -129,7 +132,12 @@ pub fn run_recovery(
     logger.info(format!("Source: {}", info.root_dir.display()));
     logger.info(format!("Data dir: {}", info.data_dir.display()));
     logger.info(format!("Output: {}", output_dir.display()));
-    logger.info(format!("Platform: {} | Backend: {:?}", info.target_platform, info.backend));
+    logger.info(format!(
+        "Platform: {} | Backend: {:?} | Pipeline: {}",
+        info.target_platform,
+        info.backend,
+        info.render_pipeline.short_label()
+    ));
 
     // Create output directory layout
     let assets_dir = output_dir.join("Assets");
@@ -303,6 +311,30 @@ pub fn run_recovery(
         }
     }
 
+    // Pass 0: Index MonoScript (ClassID 115) across all parsed SerializedFiles for cross-file MonoBehaviour linking
+    let mut monoscript_lookup: HashMap<(String, i64), (String, String, String)> = HashMap::new();
+    for (label, _, sf) in &parsed_files {
+        let short_key = label
+            .rsplit("::")
+            .next()
+            .unwrap_or(label)
+            .to_ascii_lowercase();
+        for obj in &sf.objects {
+            if obj.class_id == 115 {
+                if let Some(b) = sf.object_bytes(obj) {
+                    if let Some(v) = extract_monoscript_info(b, sf.big_endian) {
+                        let cls = v.get("class_name").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                        let ns = v.get("namespace").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                        let asm = v.get("assembly").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                        if !cls.is_empty() {
+                            monoscript_lookup.insert((short_key.clone(), obj.path_id), (asm, ns, cls));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // 3. Extract assets from all parsed SerializedFiles
     let resolver = |src: &str, off: u64, sz: u64| resources.read_slice(src, off, sz);
     let total_pf = parsed_files.len().max(1);
@@ -336,13 +368,18 @@ pub fn run_recovery(
         let mut parsed_sprites: Vec<ParsedSprite> = Vec::new();
         let mut shader_guids: HashMap<i64, String> = HashMap::new();
         let mut mesh_guids: HashMap<i64, String> = HashMap::new();
+        let mut audio_guids: HashMap<i64, String> = HashMap::new();
         let mut mat_guids: HashMap<i64, String> = HashMap::new();
         let mut parsed_materials: Vec<(i64, ParsedMaterial)> = Vec::new();
         let mut valid_mat_ids: HashSet<i64> = HashSet::new();
+        let mut valid_mesh_ids: HashSet<i64> = HashSet::new();
         let mut game_objects: HashMap<i64, ParsedGameObject> = HashMap::new();
         let mut transforms: HashMap<i64, ParsedTransform> = HashMap::new();
         let mut mesh_filters: HashMap<i64, ParsedMeshFilter> = HashMap::new();
         let mut raw_mesh_renderers: Vec<(i64, &[u8])> = Vec::new();
+        let mut raw_skinned_renderers: Vec<(i64, &[u8])> = Vec::new();
+        let mut extras = ComponentStore::default();
+        let collect_hier = options.extract_prefabs || *is_scene;
 
         // Pass 1: Extract primary assets & collect hierarchy data
         for obj in &sf.objects {
@@ -360,7 +397,7 @@ pub fn run_recovery(
                         if *is_scene {
                             scene_game_objects.push(go.name.clone());
                         }
-                        if options.extract_prefabs {
+                        if collect_hier {
                             game_objects.insert(obj.path_id, go);
                         }
                     } else if *is_scene {
@@ -370,20 +407,86 @@ pub fn run_recovery(
                     }
                 }
                 // Transform
-                4 if options.extract_prefabs => {
+                4 if collect_hier => {
                     if let Ok(tr) = parse_transform(obj_bytes, sf.big_endian, obj.path_id) {
                         transforms.insert(obj.path_id, tr);
                     }
                 }
+                // Camera
+                20 if collect_hier => {
+                    if let Ok(c) = parse_camera(obj_bytes, sf.big_endian) {
+                        extras.cameras.push(c);
+                    }
+                }
                 // MeshRenderer (deferred to Pass 2 once valid_mat_ids is known)
-                23 if options.extract_prefabs => {
+                23 if collect_hier => {
                     raw_mesh_renderers.push((obj.path_id, obj_bytes));
                 }
                 // MeshFilter
-                33 if options.extract_prefabs => {
+                33 if collect_hier => {
                     if let Ok(mf) = parse_mesh_filter(obj_bytes, sf.big_endian, obj.path_id) {
                         mesh_filters.insert(obj.path_id, mf);
                     }
+                }
+                // Rigidbody
+                54 if collect_hier => {
+                    if let Ok(rb) = parse_rigidbody(obj_bytes, sf.big_endian) {
+                        extras.rigidbodies.push(rb);
+                    }
+                }
+                // MeshCollider
+                64 if collect_hier => {
+                    if let Ok(mc) = parse_mesh_collider(obj_bytes, sf.big_endian, u_maj, u_min) {
+                        extras.mesh_colliders.push(mc);
+                    }
+                }
+                // BoxCollider
+                65 if collect_hier => {
+                    if let Ok(bc) = parse_box_collider(obj_bytes, sf.big_endian, u_maj, u_min) {
+                        extras.box_colliders.push(bc);
+                    }
+                }
+                // AudioSource
+                82 if collect_hier => {
+                    if let Ok(au) = parse_audio_source(obj_bytes, sf.big_endian) {
+                        extras.audio_sources.push(au);
+                    }
+                }
+                // Animator
+                95 if collect_hier => {
+                    if let Ok(an) = parse_animator(obj_bytes, sf.big_endian) {
+                        extras.animators.push(an);
+                    }
+                }
+                // Light
+                108 if collect_hier => {
+                    if let Ok(lt) = parse_light(obj_bytes, sf.big_endian) {
+                        extras.lights.push(lt);
+                    }
+                }
+                // MonoBehaviour (attached scripts — linked to MonoScript in Pass 2)
+                114 if collect_hier => {
+                    if let Ok(mb) = parse_mono_behaviour(obj_bytes, sf.big_endian, obj.path_id) {
+                        if mb.game_object != 0 {
+                            extras.mono_behaviours.push(mb);
+                        }
+                    }
+                }
+                // SphereCollider
+                135 if collect_hier => {
+                    if let Ok(sc) = parse_sphere_collider(obj_bytes, sf.big_endian, u_maj, u_min) {
+                        extras.sphere_colliders.push(sc);
+                    }
+                }
+                // CapsuleCollider
+                136 if collect_hier => {
+                    if let Ok(cc) = parse_capsule_collider(obj_bytes, sf.big_endian, u_maj, u_min) {
+                        extras.capsule_colliders.push(cc);
+                    }
+                }
+                // SkinnedMeshRenderer (deferred to Pass 2)
+                137 if collect_hier => {
+                    raw_skinned_renderers.push((obj.path_id, obj_bytes));
                 }
                 // Material (deferred to Pass 2 once shader_guids & texture_guids are known)
                 21 => {
@@ -447,6 +550,7 @@ pub fn run_recovery(
                                     let _ = write_model_meta(&out_path, &guid_key, &mesh.name);
                                 }
                                 mesh_guids.insert(obj.path_id, deterministic_guid(&guid_key));
+                                valid_mesh_ids.insert(obj.path_id);
                                 stats.meshes_exported += 1;
                             }
                             if options.export_fbx {
@@ -570,9 +674,11 @@ pub fn run_recovery(
                                 logger.warn(format!("Audio write failed: {e}"));
                                 stats.warnings += 1;
                             } else {
+                                let guid_key = format!("audio:{source_label}:{}", obj.path_id);
                                 if options.generate_unity_project {
-                                    let _ = write_asset_meta(&out_path, &format!("audio:{source_label}:{}", obj.path_id));
+                                    let _ = write_asset_meta(&out_path, &guid_key);
                                 }
+                                audio_guids.insert(obj.path_id, deterministic_guid(&guid_key));
                                 stats.audio_exported += 1;
                             }
                         }
@@ -655,14 +761,61 @@ pub fn run_recovery(
             }
         }
 
-        // Pass 2: Parse MeshRenderers & reconstruct Prefab hierarchies
-        if options.extract_prefabs && !transforms.is_empty() {
-            let mut mesh_renderers: HashMap<i64, ParsedMeshRenderer> = HashMap::new();
+        // Pass 2: Parse MeshRenderers, SkinnedMeshRenderers & reconstruct Prefab/Scene hierarchies
+        let mut mesh_renderers: HashMap<i64, ParsedMeshRenderer> = HashMap::new();
+        if collect_hier && !transforms.is_empty() {
             for (mr_pid, mr_bytes) in raw_mesh_renderers {
                 if let Ok(mr) = parse_mesh_renderer(mr_bytes, sf.big_endian, mr_pid, &valid_mat_ids) {
                     mesh_renderers.insert(mr_pid, mr);
                 }
             }
+            for (smr_pid, smr_bytes) in raw_skinned_renderers {
+                if let Ok(smr) = parse_skinned_mesh_renderer(
+                    smr_bytes,
+                    sf.big_endian,
+                    smr_pid,
+                    &valid_mat_ids,
+                    &valid_mesh_ids,
+                ) {
+                    extras.skinned_mesh_renderers.push(smr);
+                }
+            }
+        }
+
+        let current_short = source_label
+            .rsplit("::")
+            .next()
+            .unwrap_or(source_label)
+            .to_ascii_lowercase();
+        let backend_kind = info.backend;
+        let script_guid_resolver = |fid: i32, pid: i64| -> Option<String> {
+            let file_key = if fid == 0 {
+                current_short.clone()
+            } else {
+                let ext = sf.externals.get((fid - 1) as usize)?;
+                ext.path_name
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&ext.path_name)
+                    .to_ascii_lowercase()
+            };
+            let (asm, ns, cls) = monoscript_lookup.get(&(file_key, pid))?;
+            if ns.starts_with("UnityEngine")
+                || ns.starts_with("System")
+                || ns.starts_with("TMPro")
+                || cls.is_empty()
+            {
+                return None;
+            }
+            let asm_stem = asm.strip_suffix(".dll").unwrap_or(asm);
+            let key = match backend_kind {
+                ScriptingBackend::Il2Cpp => format!("il2cpp_cs:{ns}.{cls}"),
+                _ => format!("cs:{asm_stem}:{ns}.{cls}"),
+            };
+            Some(deterministic_guid(&key))
+        };
+
+        if options.extract_prefabs && !transforms.is_empty() {
             let pf_count = export_prefabs(
                 &prefab_dir,
                 source_label,
@@ -670,8 +823,11 @@ pub fn run_recovery(
                 &transforms,
                 &mesh_filters,
                 &mesh_renderers,
+                &extras,
                 &mesh_guids,
                 &mat_guids,
+                &audio_guids,
+                &script_guid_resolver,
                 options.generate_unity_project,
             );
             if pf_count > 0 {
@@ -717,11 +873,24 @@ pub fn run_recovery(
             }
             if options.generate_unity_project {
                 let unity_scene_path = scenes_dir.join(format!("{sc_name}.unity"));
-                let _ = write_scene_yaml(
+                let _ = write_full_scene_yaml(
                     &unity_scene_path,
                     &format!("scene:{source_label}"),
-                    &scene_game_objects,
+                    &game_objects,
+                    &transforms,
+                    &mesh_filters,
+                    &mesh_renderers,
+                    &extras,
+                    &mesh_guids,
+                    &mat_guids,
+                    &audio_guids,
+                    &script_guid_resolver,
                 );
+            }
+            if scene_game_objects.is_empty() {
+                logger.info(format!(
+                    "Scene '{sc_name}' ({source_label}) has 0 baked GameObjects (code-spawned at runtime from Resources/Prefabs)."
+                ));
             }
         }
 

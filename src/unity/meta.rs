@@ -178,6 +178,7 @@ pub fn write_asset_meta(asset_path: &Path, guid_key: &str) -> Result<(), String>
 }
 
 /// Writes a valid editable starter Unity Scene (`.unity`) YAML file matching `EditorBuildSettings.asset`.
+#[allow(dead_code)]
 pub fn write_scene_yaml(
     scene_path: &Path,
     scene_guid_key: &str,
@@ -516,6 +517,26 @@ pub fn write_recovery_report(
         },
     };
 
+    let rp_str = info.render_pipeline.short_label();
+    let rp_note = match info.render_pipeline {
+        crate::models::RenderPipeline::Urp | crate::models::RenderPipeline::Hdrp => match lang {
+            Language::Hu => format!(
+                "Az eredeti build **{rp_str}** pipeline-t használt. A projekt biztonságos, magenta-mentes megnyitása érdekében a beépített/{rp_str} shaderekhez kötött materialok alapértelmezetten a `Standard` shaderre állnak vissza (`m_CustomRenderPipeline: {{fileID: 0}}`). Ha vissza szeretnéd kapcsolni a {rp_str}-t, telepítsd a Package Managerből a megfelelő render pipeline csomagot és rendeld hozzá a GraphicsSettings-ben."
+            ),
+            Language::En => format!(
+                "The original build used **{rp_str}**. To open cleanly without solid magenta errors, materials pointing to built-in/{rp_str} shaders fall back to `Standard` (`m_CustomRenderPipeline: {{fileID: 0}}`). To switch back to {rp_str}, install the pipeline package via Package Manager and assign a pipeline asset in Graphics Settings."
+            ),
+        },
+        crate::models::RenderPipeline::BuiltIn => match lang {
+            Language::Hu => "Built-in Render Pipeline — a materialok közvetlenül a `Standard` és kinyert ShaderLab shaderekhez kapcsolódnak.".to_string(),
+            Language::En => "Built-in Render Pipeline — materials link directly to `Standard` and recovered ShaderLab shaders.".to_string(),
+        },
+        crate::models::RenderPipeline::Unknown => match lang {
+            Language::Hu => "A Render Pipeline nem volt egyértelműen azonosítható; a biztonságos megnyitáshoz Built-in `Standard` fallback aktív.".to_string(),
+            Language::En => "Render pipeline could not be conclusively detected; using Built-in `Standard` fallback for safe opening.".to_string(),
+        },
+    };
+
     let md = match lang {
         Language::Hu => format!(
             "# UnityBP — Visszaállítási Riport\n\n\
@@ -525,9 +546,12 @@ pub fn write_recovery_report(
             - **Cég:** {}\n\
             - **Unity verzió:** `{}`\n\
             - **Szkript motor:** {}\n\
+            - **Render pipeline:** {}\n\
             - **Platform:** {}\n\
             - **Forrás mappa:** `{}`\n\
             - **Naplófájl:** `{}`\n\n\
+            ## Render Pipeline Megjegyzés\n\
+            {}\n\n\
             ## Összegzés\n\
             | Elem | Darab |\n\
             |---|---:|\n\
@@ -560,9 +584,11 @@ pub fn write_recovery_report(
             info.company_name,
             info.unity_version,
             backend_str,
+            rp_str,
             info.target_platform,
             info.root_dir.display(),
             log_name,
+            rp_note,
             stats.serialized_parsed,
             stats.bundles_parsed,
             stats.textures_exported,
@@ -595,9 +621,12 @@ pub fn write_recovery_report(
             - **Company:** {}\n\
             - **Unity Version:** `{}`\n\
             - **Scripting Backend:** {}\n\
+            - **Render Pipeline:** {}\n\
             - **Platform:** {}\n\
             - **Source Folder:** `{}`\n\
             - **Log File:** `{}`\n\n\
+            ## Render Pipeline Notes\n\
+            {}\n\n\
             ## Summary\n\
             | Metric | Count |\n\
             |---|---:|\n\
@@ -630,9 +659,11 @@ pub fn write_recovery_report(
             info.company_name,
             info.unity_version,
             backend_str,
+            rp_str,
             info.target_platform,
             info.root_dir.display(),
             log_name,
+            rp_note,
             stats.serialized_parsed,
             stats.bundles_parsed,
             stats.textures_exported,

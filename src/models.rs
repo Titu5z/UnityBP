@@ -49,6 +49,25 @@ pub enum ScriptingBackend {
     Unknown,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenderPipeline {
+    BuiltIn,
+    Urp,
+    Hdrp,
+    Unknown,
+}
+
+impl RenderPipeline {
+    pub fn short_label(self) -> &'static str {
+        match self {
+            RenderPipeline::BuiltIn => "Built-in",
+            RenderPipeline::Urp => "URP",
+            RenderPipeline::Hdrp => "HDRP",
+            RenderPipeline::Unknown => "Unknown",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct BuildInfo {
     pub root_dir: PathBuf,
@@ -57,6 +76,7 @@ pub struct BuildInfo {
     pub product_name: String,
     pub unity_version: String,
     pub backend: ScriptingBackend,
+    pub render_pipeline: RenderPipeline,
     pub target_platform: String,
     pub total_size_bytes: u64,
     pub serialized_files: Vec<PathBuf>,

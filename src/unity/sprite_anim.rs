@@ -755,7 +755,11 @@ pub fn write_decoded_animation_yaml(
             let _ = writeln!(y, "      m_RotationOrder: 4");
             let _ = writeln!(y, "    attribute: {attr}");
             let _ = writeln!(y, "    path: {path}");
-            let _ = writeln!(y, "    classID: {}", binding.map(|b| b.type_id).unwrap_or(95));
+            let safe_cid = match binding.map(|b| b.type_id).unwrap_or(95) {
+                4 | 224 => 95,
+                other => other,
+            };
+            let _ = writeln!(y, "    classID: {safe_cid}");
             let _ = writeln!(y, "    script: {{fileID: 0}}");
         }
     } else if non_empty.is_empty() {
@@ -786,7 +790,11 @@ pub fn write_decoded_animation_yaml(
             let _ = writeln!(y, "      m_RotationOrder: 4");
             let _ = writeln!(y, "    attribute: {attr}");
             let _ = writeln!(y, "    path: {path}");
-            let _ = writeln!(y, "    classID: {}", binding.map(|b| b.type_id).unwrap_or(95));
+            let safe_cid = match binding.map(|b| b.type_id).unwrap_or(95) {
+                4 | 224 => 95,
+                other => other,
+            };
+            let _ = writeln!(y, "    classID: {safe_cid}");
             let _ = writeln!(y, "    script: {{fileID: 0}}");
         }
     }

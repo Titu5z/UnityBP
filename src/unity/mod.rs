@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use walkdir::WalkDir;
 
-use crate::models::{BuildInfo, ScriptingBackend};
+use crate::models::{BuildInfo, RenderPipeline, ScriptingBackend};
 
 pub fn class_id_name(class_id: i32) -> &'static str {
     match class_id {
@@ -29,10 +29,14 @@ pub fn class_id_name(class_id: i32) -> &'static str {
         43 => "Mesh",
         48 => "Shader",
         49 => "TextAsset",
+        54 => "Rigidbody",
+        64 => "MeshCollider",
+        65 => "BoxCollider",
         74 => "AnimationClip",
         81 => "AudioListener",
         82 => "AudioSource",
         83 => "AudioClip",
+        90 => "Avatar",
         91 => "AnimatorController",
         95 => "Animator",
         104 => "RenderSettings",
@@ -41,10 +45,14 @@ pub fn class_id_name(class_id: i32) -> &'static str {
         115 => "MonoScript",
         128 => "Font",
         129 => "PlayerSettings",
+        135 => "SphereCollider",
+        136 => "CapsuleCollider",
+        137 => "SkinnedMeshRenderer",
         141 => "BuildSettings",
         142 => "AssetBundle",
         150 => "PreloadData",
         157 => "LightmapSettings",
+        196 => "NavMeshSettings",
         213 => "Sprite",
         222 => "CanvasRenderer",
         223 => "Canvas",
@@ -259,6 +267,7 @@ pub fn scan_build_folder(input: &Path) -> Result<BuildInfo, String> {
     scene_files.sort();
 
     let ilspycmd_path = mono::find_ilspycmd();
+    let render_pipeline = detect_render_pipeline(&data_dir);
 
     Ok(BuildInfo {
         root_dir,
@@ -267,6 +276,7 @@ pub fn scan_build_folder(input: &Path) -> Result<BuildInfo, String> {
         product_name,
         unity_version,
         backend,
+        render_pipeline,
         target_platform,
         total_size_bytes,
         serialized_files,
@@ -323,4 +333,42 @@ fn locate_data_dir(input: &Path) -> Option<(PathBuf, PathBuf)> {
     }
 
     None
+}
+
+/// Detects the Unity build's render pipeline (URP / HDRP / Built-in) from `ScriptingAssemblies.json`
+/// and `Managed/` DLL filenames when available.
+pub fn detect_render_pipeline(data_dir: &Path) -> RenderPipeline {
+    let sa_path = data_dir.join("ScriptingAssemblies.json");
+    if let Ok(text) = fs::read_to_string(&sa_path) {
+        let low = text.to_ascii_lowercase();
+        if low.contains("unity.renderpipelines.highdefinition") {
+            return RenderPipeline::Hdrp;
+        }
+        if low.contains("unity.renderpipelines.universal") {
+            return RenderPipeline::Urp;
+        }
+        return RenderPipeline::BuiltIn;
+    }
+
+    let managed = data_dir.join("Managed");
+    if managed.is_dir() {
+        let mut saw_any = false;
+        if let Ok(entries) = fs::read_dir(&managed) {
+            for e in entries.flatten() {
+                saw_any = true;
+                let n = e.file_name().to_string_lossy().to_ascii_lowercase();
+                if n.contains("renderpipelines.highdefinition") {
+                    return RenderPipeline::Hdrp;
+                }
+                if n.contains("renderpipelines.universal") {
+                    return RenderPipeline::Urp;
+                }
+            }
+        }
+        if saw_any {
+            return RenderPipeline::BuiltIn;
+        }
+    }
+
+    RenderPipeline::Unknown
 }

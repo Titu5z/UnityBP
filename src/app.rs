@@ -14,7 +14,7 @@ use eframe::egui::{
 use crate::i18n::{backend_label, texts};
 use crate::models::{
     format_bytes, BuildInfo, Language, LogEntry, LogLevel, RecoveryOptions, RecoveryStats,
-    ScriptingBackend, WorkerMsg,
+    RenderPipeline, ScriptingBackend, WorkerMsg,
 };
 use crate::pipeline::run_recovery;
 use crate::unity::scan_build_folder;
@@ -628,6 +628,14 @@ impl eframe::App for UnityRecoverApp {
                                 ScriptingBackend::Unknown => TEXT_MUTED,
                             };
                             pill_badge(ui, backend_label(self.lang, info.backend), badge_color);
+                            ui.add_space(4.0);
+                            let rp_color = match info.render_pipeline {
+                                RenderPipeline::Urp => COL_INFO,
+                                RenderPipeline::Hdrp => COL_PURPLE,
+                                RenderPipeline::BuiltIn => COL_OK,
+                                RenderPipeline::Unknown => TEXT_MUTED,
+                            };
+                            pill_badge(ui, info.render_pipeline.short_label(), rp_color);
                         }
                     });
                     ui.add_space(4.0);
@@ -641,11 +649,12 @@ impl eframe::App for UnityRecoverApp {
                                 info_kv(ui, t.unity_version_label, &info.unity_version);
                                 ui.end_row();
                                 info_kv(ui, t.backend_label, backend_label(self.lang, info.backend));
-                                info_kv(ui, t.platform_label, &info.target_platform);
+                                info_kv(ui, t.pipeline_label, info.render_pipeline.short_label());
                                 ui.end_row();
-                                info_kv(ui, t.size_label, &format_bytes(info.total_size_bytes));
+                                info_kv(ui, t.platform_label, &info.target_platform);
                                 info_kv(ui, t.scenes_label, &info.scene_files.len().to_string());
                                 ui.end_row();
+                                info_kv(ui, t.size_label, &format_bytes(info.total_size_bytes));
                                 info_kv(
                                     ui,
                                     t.files_label,
