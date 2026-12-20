@@ -1097,12 +1097,28 @@ fn is_unity_editor_shader(name: &str) -> bool {
         || low.starts_with("hidden/probe")
         || low.starts_with("hidden/skybox")
         || low.starts_with("hidden/hdr")
+        || low.starts_with("hidden/textcore")
+        || low.starts_with("hidden/textmeshpro")
+        || low.starts_with("hidden/tmp/")
+        || low.starts_with("hidden/gui")
+        || low.starts_with("hidden/font")
+        || low.starts_with("hidden/editor")
+        || low.starts_with("hidden/debug")
+        || low.starts_with("hidden/spritemask")
+        || low.starts_with("hidden/hdrp")
+        || low.starts_with("hidden/high definition")
+        || low.starts_with("hidden/vfx")
+        || low.starts_with("hidden/probuilder")
+        || low.starts_with("hidden/cinemachine")
         || low.starts_with("ui/")
         || low.starts_with("gui/")
         || low.starts_with("sprites/")
         || low.starts_with("legacy shaders/")
         || low.starts_with("universal render pipeline/")
+        || low.starts_with("hdrp/")
+        || low.starts_with("high definition/")
         || low.starts_with("textmeshpro/")
+        || low.starts_with("textcore/")
         || low.starts_with("skybox/")
         || low == "standard"
         || low.starts_with("standard ")
@@ -1243,4 +1259,36 @@ fn extract_monoscript_info(data: &[u8], big_endian: bool) -> Option<serde_json::
         "namespace": namespace,
         "assembly": assembly_name,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_unity_editor_shader;
+
+    #[test]
+    fn filters_unity_editor_and_font_shaders_only() {
+        for s in [
+            "Hidden/TextCore/Distance Field SSD",
+            "Hidden/TextCore/Sprite",
+            "Hidden/TMP/Internal/Editor/Distance Field SSD",
+            "Hidden/Internal-GUITextureClipText",
+            "Hidden/Internal-UIRDefault",
+            "Hidden/UIR/ColorEffect",
+            "Hidden/BlitCopy",
+            "UI/Default",
+            "TextMeshPro/Distance Field",
+            "Standard",
+        ] {
+            assert!(is_unity_editor_shader(s), "should skip built-in shader: {s}");
+        }
+        for s in [
+            "CarrotPlanet/Arc",
+            "Hidden/CarrotPlanet/AmbientOcclusion",
+            "Hidden/CarrotPlanet/SkyBake",
+            "RecoveredShader",
+            "Sheet / rails",
+        ] {
+            assert!(!is_unity_editor_shader(s), "should keep custom shader: {s}");
+        }
+    }
 }
