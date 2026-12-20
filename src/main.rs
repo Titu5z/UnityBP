@@ -74,8 +74,8 @@ fn load_app_icon() -> Option<eframe::egui::IconData> {
 fn main() -> eframe::Result<()> {
     let mut viewport = ViewportBuilder::default()
         .with_title("UnityBP")
-        .with_inner_size([920.0, 740.0])
-        .with_min_inner_size([740.0, 580.0])
+        .with_inner_size([960.0, 780.0])
+        .with_min_inner_size([760.0, 620.0])
         .with_drag_and_drop(true);
     if let Some(icon) = load_app_icon() {
         viewport = viewport.with_icon(Arc::new(icon));

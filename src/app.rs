@@ -528,6 +528,8 @@ impl eframe::App for UnityRecoverApp {
                     .inner_margin(Margin::symmetric(20, 4)),
             )
             .show(ctx, |ui| {
+                let content_w = ui.available_width().max(200.0);
+                ui.set_max_width(content_w);
                 ui.spacing_mut().item_spacing.y = 10.0;
 
                 // 1. Folder Selection Card
@@ -763,7 +765,8 @@ impl eframe::App for UnityRecoverApp {
                 });
 
                 // 4. Action & Progress Bar Row
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
                     let can_start = self.build_info.is_some()
                         && !self.output_path.trim().is_empty()
                         && !self.is_running;
@@ -818,14 +821,16 @@ impl eframe::App for UnityRecoverApp {
                         }
                     }
 
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let (label, color) = self
-                            .status_label
-                            .clone()
-                            .or_else(|| self.update_status.clone().map(|s| (s, ACCENT)))
-                            .unwrap_or_else(|| (t.ready_status.to_string(), TEXT_MUTED));
-                        ui.label(RichText::new(label).size(12.0).strong().color(color));
-                    });
+                    let (label, color) = self
+                        .status_label
+                        .clone()
+                        .or_else(|| self.update_status.clone().map(|s| (s, ACCENT)))
+                        .unwrap_or_else(|| (t.ready_status.to_string(), TEXT_MUTED));
+                    ui.add_space(4.0);
+                    ui.add(
+                        egui::Label::new(RichText::new(label).size(12.0).strong().color(color))
+                            .wrap(),
+                    );
                 });
 
                 // Smooth progress bar
@@ -838,24 +843,26 @@ impl eframe::App for UnityRecoverApp {
                     if !self.phase_text.is_empty() {
                         ui.horizontal(|ui| {
                             ui.label(
+                                RichText::new(format!("{:.0}%", self.progress * 100.0))
+                                    .size(11.0)
+                                    .strong()
+                                    .color(ACCENT),
+                            );
+                            ui.label(
                                 RichText::new(&self.phase_text)
                                     .size(11.0)
                                     .color(TEXT_MUTED),
                             );
                             if !self.detail_text.is_empty() {
-                                ui.label(
-                                    RichText::new(format!("· {}", self.detail_text))
-                                        .size(11.0)
-                                        .color(TEXT_DIM),
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(format!("· {}", self.detail_text))
+                                            .size(11.0)
+                                            .color(TEXT_DIM),
+                                    )
+                                    .truncate(),
                                 );
                             }
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                ui.label(
-                                    RichText::new(format!("{:.0}%", self.progress * 100.0))
-                                        .size(11.0)
-                                        .color(TEXT_MUTED),
-                                );
-                            });
                         });
                     }
                 }
@@ -882,21 +889,25 @@ impl eframe::App for UnityRecoverApp {
 
                 // 6. Detailed Log Console Card (fills remaining height)
                 let avail = ui.available_height().max(120.0);
+                let log_card_w = (content_w - 24.0).max(180.0);
                 Frame::new()
                     .fill(BG_CARD_ALT)
                     .stroke(Stroke::new(1.0_f32, BORDER))
                     .corner_radius(CornerRadius::same(10))
                     .inner_margin(Margin::same(12))
                     .show(ui, |ui| {
+                        ui.set_max_width(log_card_w);
+                        ui.set_min_width(log_card_w);
                         ui.set_min_height((avail - 24.0).max(100.0));
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
                             ui.label(
                                 RichText::new(t.log_title)
                                     .size(12.0)
                                     .strong()
                                     .color(TEXT_PRIMARY),
                             );
-                            ui.add_space(6.0);
+                            ui.add_space(4.0);
                             for (flt, label) in [
                                 (None, t.log_all),
                                 (Some(LogLevel::Info), "INFO"),
@@ -922,30 +933,29 @@ impl eframe::App for UnityRecoverApp {
                                 }
                             }
 
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if ui.small_button(t.log_save).clicked() {
-                                    if let Some(save_path) = rfd::FileDialog::new()
-                                        .set_title(t.save_log_title)
-                                        .set_file_name("unitybp.log")
-                                        .save_file()
-                                    {
-                                        let _ = fs::write(save_path, self.logs_as_text());
-                                    }
+                            ui.separator();
+                            if ui.small_button(t.log_clear).clicked() {
+                                self.logs.clear();
+                            }
+                            let copied = self
+                                .copied_until
+                                .map(|u| Instant::now() < u)
+                                .unwrap_or(false);
+                            let copy_lbl = if copied { t.log_copied } else { t.log_copy };
+                            if ui.small_button(copy_lbl).clicked() {
+                                ctx.copy_text(self.logs_as_text());
+                                self.copied_until =
+                                    Some(Instant::now() + std::time::Duration::from_secs(2));
+                            }
+                            if ui.small_button(t.log_save).clicked() {
+                                if let Some(save_path) = rfd::FileDialog::new()
+                                    .set_title(t.save_log_title)
+                                    .set_file_name("unitybp.log")
+                                    .save_file()
+                                {
+                                    let _ = fs::write(save_path, self.logs_as_text());
                                 }
-                                let copied = self
-                                    .copied_until
-                                    .map(|u| Instant::now() < u)
-                                    .unwrap_or(false);
-                                let copy_lbl = if copied { t.log_copied } else { t.log_copy };
-                                if ui.small_button(copy_lbl).clicked() {
-                                    ctx.copy_text(self.logs_as_text());
-                                    self.copied_until =
-                                        Some(Instant::now() + std::time::Duration::from_secs(2));
-                                }
-                                if ui.small_button(t.log_clear).clicked() {
-                                    self.logs.clear();
-                                }
-                            });
+                            }
                         });
 
                         ui.add_space(6.0);
@@ -978,7 +988,7 @@ impl eframe::App for UnityRecoverApp {
                                             LogLevel::Skip => COL_SKIP,
                                             LogLevel::Error => COL_ERR,
                                         };
-                                        ui.horizontal(|ui| {
+                                        ui.horizontal_top(|ui| {
                                             ui.spacing_mut().item_spacing.x = 6.0;
                                             ui.label(
                                                 RichText::new(&entry.timestamp)
@@ -993,11 +1003,14 @@ impl eframe::App for UnityRecoverApp {
                                                     .strong()
                                                     .monospace(),
                                             );
-                                            ui.label(
-                                                RichText::new(&entry.message)
-                                                    .size(11.0)
-                                                    .color(TEXT_PRIMARY)
-                                                    .monospace(),
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(&entry.message)
+                                                        .size(11.0)
+                                                        .color(TEXT_PRIMARY)
+                                                        .monospace(),
+                                                )
+                                                .wrap(),
                                             );
                                         });
                                     }

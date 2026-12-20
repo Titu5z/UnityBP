@@ -1,8 +1,8 @@
 1 ICON "icon.ico"
 
 1 VERSIONINFO
-FILEVERSION 1,0,6,0
-PRODUCTVERSION 1,0,6,0
+FILEVERSION 1,0,7,0
+PRODUCTVERSION 1,0,7,0
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
@@ -10,11 +10,11 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "Titusz&AG"
       VALUE "FileDescription", "UnityBP - Unity Build Recovery Tool"
-      VALUE "FileVersion", "1.0.6"
+      VALUE "FileVersion", "1.0.7"
       VALUE "InternalName", "UnityBP"
       VALUE "OriginalFilename", "UnityBP.exe"
       VALUE "ProductName", "UnityBP"
-      VALUE "ProductVersion", "1.0.6"
+      VALUE "ProductVersion", "1.0.7"
     END
   END
   BLOCK "VarFileInfo"
