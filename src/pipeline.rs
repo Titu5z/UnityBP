@@ -470,18 +470,25 @@ pub fn run_recovery(
                         }
                     }
                 }
-                // Shader (ShaderLab .shader stub with exact Properties + .shaderinfo.txt)
+                // Shader (ShaderLab .shader stub with exact Properties)
+                // IMPORTANT: Never emit `.shader` files that override Unity Editor's built-in UI/rendering shaders
+                // (e.g. `Hidden/Internal-GUITexture`, `Hidden/BlitCopy`, `UI/Default`) or Unity's entire UI turns black!
                 48 if options.extract_text_and_shaders => {
                     if let Ok(sh) = parse_shader(obj_bytes, sf.big_endian) {
-                        let base = unique_name(&mut used_names, "shader", &sh.name, obj.path_id);
-                        let sh_path = shader_dir.join(format!("{base}.shader"));
-                        let guid_key = format!("shader:{source_label}:{}", obj.path_id);
-                        if fs::write(&sh_path, render_shaderlab(&sh)).is_ok() {
-                            if options.generate_unity_project {
-                                let _ = write_asset_meta(&sh_path, &guid_key);
+                        let is_builtin_src = source_label.to_ascii_lowercase().contains("unity_builtin_extra");
+                        if is_builtin_src || is_unity_editor_shader(&sh.name) {
+                            stats.skipped_items += 1;
+                        } else {
+                            let base = unique_name(&mut used_names, "shader", &sh.name, obj.path_id);
+                            let sh_path = shader_dir.join(format!("{base}.shader"));
+                            let guid_key = format!("shader:{source_label}:{}", obj.path_id);
+                            if fs::write(&sh_path, render_shaderlab(&sh)).is_ok() {
+                                if options.generate_unity_project {
+                                    let _ = write_asset_meta(&sh_path, &guid_key);
+                                }
+                                shader_guids.insert(obj.path_id, deterministic_guid(&guid_key));
+                                stats.shaders_exported += 1;
                             }
-                            shader_guids.insert(obj.path_id, deterministic_guid(&guid_key));
-                            stats.shaders_exported += 1;
                         }
                     }
                 }
@@ -1063,6 +1070,47 @@ pub fn run_recovery(
         report_file,
         stats,
     });
+}
+
+/// Returns `true` for Unity built-in / Editor UI / internal rendering shaders that must NEVER
+/// be overwritten with a placeholder `.shader` inside `Assets/Shaders/` (otherwise Unity Editor's
+/// own UI, text, blitting, and Scene View turn solid black!).
+fn is_unity_editor_shader(name: &str) -> bool {
+    let low = name.to_ascii_lowercase();
+    if low.starts_with("hidden/internal-")
+        || low.starts_with("hidden/blit")
+        || low.starts_with("hidden/core")
+        || low.starts_with("hidden/cube")
+        || low.starts_with("hidden/video")
+        || low.starts_with("hidden/compositing")
+        || low.starts_with("hidden/converttexture")
+        || low.starts_with("hidden/colorpyramid")
+        || low.starts_with("hidden/universal")
+        || low.starts_with("hidden/urp")
+        || low.starts_with("hidden/ui")
+        || low.starts_with("hidden/vr/")
+        || low.starts_with("hidden/xr/")
+        || low.starts_with("hidden/shadergraph")
+        || low.starts_with("hidden/postprocess")
+        || low.starts_with("hidden/terrain")
+        || low.starts_with("hidden/physics")
+        || low.starts_with("hidden/probe")
+        || low.starts_with("hidden/skybox")
+        || low.starts_with("hidden/hdr")
+        || low.starts_with("ui/")
+        || low.starts_with("gui/")
+        || low.starts_with("sprites/")
+        || low.starts_with("legacy shaders/")
+        || low.starts_with("universal render pipeline/")
+        || low.starts_with("textmeshpro/")
+        || low.starts_with("skybox/")
+        || low == "standard"
+        || low.starts_with("standard ")
+        || low == "error"
+    {
+        return true;
+    }
+    false
 }
 
 fn sanitize_cs_namespace(raw: &str) -> String {
