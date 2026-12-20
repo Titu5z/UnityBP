@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::models::Language;
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+#[allow(dead_code)]
 pub const GITHUB_REPO: &str = "Titu5z/UnityBP";
 pub const RELEASES_API_URL: &str = "https://api.github.com/repos/Titu5z/UnityBP/releases/latest";
 
@@ -56,6 +57,7 @@ pub fn save_settings(settings: &AppSettings) {
 }
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct UpdateInfo {
     pub latest_version: String,
     pub download_url: String,

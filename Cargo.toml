@@ -1,6 +1,6 @@
 [package]
 name = "unity_bp"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 description = "UnityBP — Minimal bilingual (EN/HU) Unity build recovery tool by Titusz&AG"
 authors = ["Titusz&AG"]

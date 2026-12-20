@@ -254,10 +254,10 @@ pub fn extract_mesh_obj(
         }
     }
 
+    let clean_name = sanitize_obj_name(&name);
     let mut obj = String::with_capacity(vertex_count * 48);
     let _ = writeln!(obj, "# Exported by UnityBP");
     let _ = writeln!(obj, "# Mesh: {name} (vertices: {vertex_count})");
-    let _ = writeln!(obj, "o {}", sanitize_obj_name(&name));
 
     for p in &positions {
         let _ = writeln!(obj, "v {:.6} {:.6} {:.6}", p[0], p[1], p[2]);
@@ -273,12 +273,18 @@ pub fn extract_mesh_obj(
     let has_n = normals.len() == vertex_count;
     let mut tri_count = 0usize;
     let mut tri_indices = Vec::new();
+    let multi_submesh = submeshes.iter().filter(|s| s.topology == 0).count() > 1;
 
     for (sm_idx, sm) in submeshes.iter().enumerate() {
         if sm.topology != 0 {
             continue; // Triangles only
         }
-        let _ = writeln!(obj, "g submesh_{sm_idx}");
+        // Single-submesh uses `g <MeshName>` cleanly without an empty `o` parent node in Unity.
+        if multi_submesh {
+            let _ = writeln!(obj, "g {clean_name}_submesh_{sm_idx}");
+        } else {
+            let _ = writeln!(obj, "g {clean_name}");
+        }
         let idx_size = if index_format == 1 { 4 } else { 2 };
         let start = sm.first_byte as usize;
         let count = sm.index_count as usize;
@@ -349,7 +355,7 @@ pub fn render_ascii_fbx(mesh: &ExportedMesh) -> String {
     let _ = writeln!(out, "\t\tP: \"FrontAxisSign\", \"int\", \"Integer\", \"\",1");
     let _ = writeln!(out, "\t\tP: \"CoordAxis\", \"int\", \"Integer\", \"\",0");
     let _ = writeln!(out, "\t\tP: \"CoordAxisSign\", \"int\", \"Integer\", \"\",1");
-    let _ = writeln!(out, "\t\tP: \"UnitScaleFactor\", \"double\", \"Number\", \"\",100");
+    let _ = writeln!(out, "\t\tP: \"UnitScaleFactor\", \"double\", \"Number\", \"\",1");
     let _ = writeln!(out, "\t}}");
     let _ = writeln!(out, "}}");
     let _ = writeln!(out, "Definitions:  {{");
@@ -361,14 +367,14 @@ pub fn render_ascii_fbx(mesh: &ExportedMesh) -> String {
     let _ = writeln!(out, "Objects:  {{");
     let _ = writeln!(out, "\tGeometry: 100001, \"Geometry::{clean}\", \"Mesh\" {{");
 
-    // Vertices
+    // Vertices (wrapped lines so FBX SDK never hits its ASCII line-length limit)
     let v_flat: Vec<String> = mesh
         .positions
         .iter()
         .flat_map(|p| [format!("{:.5}", p[0]), format!("{:.5}", p[1]), format!("{:.5}", p[2])])
         .collect();
     let _ = writeln!(out, "\t\tVertices: *{} {{", v_flat.len());
-    let _ = writeln!(out, "\t\t\ta: {}", v_flat.join(","));
+    write_fbx_array(&mut out, &v_flat, "\t\t\t");
     let _ = writeln!(out, "\t\t}}");
 
     // PolygonVertexIndex (FBX marks last vertex of each polygon with bitwise NOT `~idx`)
@@ -384,7 +390,7 @@ pub fn render_ascii_fbx(mesh: &ExportedMesh) -> String {
         })
         .collect();
     let _ = writeln!(out, "\t\tPolygonVertexIndex: *{} {{", i_flat.len());
-    let _ = writeln!(out, "\t\t\ta: {}", i_flat.join(","));
+    write_fbx_array(&mut out, &i_flat, "\t\t\t");
     let _ = writeln!(out, "\t\t}}");
     let _ = writeln!(out, "\t\tGeometryVersion: 124");
 
@@ -400,7 +406,7 @@ pub fn render_ascii_fbx(mesh: &ExportedMesh) -> String {
         let _ = writeln!(out, "\t\t\tMappingInformationType: \"ByVertice\"");
         let _ = writeln!(out, "\t\t\tReferenceInformationType: \"Direct\"");
         let _ = writeln!(out, "\t\t\tNormals: *{} {{", n_flat.len());
-        let _ = writeln!(out, "\t\t\t\ta: {}", n_flat.join(","));
+        write_fbx_array(&mut out, &n_flat, "\t\t\t\t");
         let _ = writeln!(out, "\t\t\t}}");
         let _ = writeln!(out, "\t\t}}");
     }
@@ -417,7 +423,7 @@ pub fn render_ascii_fbx(mesh: &ExportedMesh) -> String {
         let _ = writeln!(out, "\t\t\tMappingInformationType: \"ByVertice\"");
         let _ = writeln!(out, "\t\t\tReferenceInformationType: \"Direct\"");
         let _ = writeln!(out, "\t\t\tUV: *{} {{", uv_flat.len());
-        let _ = writeln!(out, "\t\t\t\ta: {}", uv_flat.join(","));
+        write_fbx_array(&mut out, &uv_flat, "\t\t\t\t");
         let _ = writeln!(out, "\t\t\t}}");
         let _ = writeln!(out, "\t\t}}");
     }
@@ -583,6 +589,27 @@ fn read_index(buf: &[u8], offset: usize, index_format: i32) -> Option<u32> {
         let b = buf.get(offset..offset + 2)?;
         Some(u16::from_le_bytes([b[0], b[1]]) as u32)
     }
+}
+
+fn write_fbx_array(out: &mut String, items: &[String], indent: &str) {
+    const MAX_LINE: usize = 120;
+    let mut line_len = 0usize;
+    let _ = write!(out, "{indent}a: ");
+    line_len += indent.len() + 3;
+    for (idx, item) in items.iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+            line_len += 1;
+            if line_len + item.len() > MAX_LINE {
+                out.push('\n');
+                out.push_str(indent);
+                line_len = indent.len();
+            }
+        }
+        out.push_str(item);
+        line_len += item.len();
+    }
+    out.push('\n');
 }
 
 fn sanitize_obj_name(name: &str) -> String {

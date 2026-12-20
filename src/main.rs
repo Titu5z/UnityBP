@@ -393,6 +393,8 @@ mod tests {
         assert!(fbx.contains("FBXVersion: 7400"));
         assert!(fbx.contains("PolygonVertexIndex: *3"));
         assert!(fbx.contains("0,1,-3"));
+        assert!(fbx.contains("\"UnitScaleFactor\", \"double\", \"Number\", \"\",1"));
+        assert!(fbx.lines().all(|l| l.len() <= 140));
     }
 
     #[test]

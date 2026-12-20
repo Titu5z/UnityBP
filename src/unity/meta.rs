@@ -31,7 +31,100 @@ pub fn write_asset_meta(asset_path: &Path, guid_key: &str) -> Result<(), String>
             "fileFormatVersion: 2\nguid: {guid}\nTextureImporter:\n  internalIDToNameTable: []\n  externalObjects: {{}}\n  serializedVersion: 12\n  mipmapLimitGroupName: \n  pSDRemoveMatte: 0\n  isReadable: 1\n  alphaIsTransparency: 1\n  textureType: 0\n"
         ),
         "obj" | "fbx" => format!(
-            "fileFormatVersion: 2\nguid: {guid}\nModelImporter:\n  serializedVersion: 21300\n  internalIDToNameTable: []\n  externalObjects: {{}}\n  meshes:\n    globalScale: 1\n    useFileUnits: 1\n"
+            "fileFormatVersion: 2\n\
+guid: {guid}\n\
+ModelImporter:\n\
+  serializedVersion: 25\n\
+  internalIDToNameTable: []\n\
+  externalObjects: {{}}\n\
+  materials:\n\
+    materialImportMode: 2\n\
+    materialName: 0\n\
+    materialSearch: 1\n\
+    materialLocation: 1\n\
+  animations:\n\
+    legacyGenerateAnimations: 4\n\
+    bakeSimulation: 0\n\
+    resampleCurves: 1\n\
+    optimizeGameObjects: 0\n\
+    motionNodeName: \n\
+    rigImportErrors: \n\
+    rigImportWarnings: \n\
+    animationImportErrors: \n\
+    animationImportWarnings: \n\
+    animationRetargetingWarnings: \n\
+    animationDoRetargetingWarnings: 0\n\
+    importAnimatedCustomProperties: 0\n\
+    importConstraints: 0\n\
+    animationCompression: 1\n\
+    animationRotationError: 0.5\n\
+    animationPositionError: 0.5\n\
+    animationScaleError: 0.5\n\
+    animationWrapMode: 0\n\
+    extraExposedTransformPaths: []\n\
+    extraUserProperties: []\n\
+    clipAnimations: []\n\
+    isReadable: 0\n\
+  meshes:\n\
+    lODScreenPercentages: []\n\
+    globalScale: 1\n\
+    meshCompression: 0\n\
+    addColliders: 0\n\
+    useSRGBMaterialColor: 1\n\
+    importVisibility: 1\n\
+    importBlendShapes: 1\n\
+    importCameras: 0\n\
+    importLights: 0\n\
+    swapUVChannels: 0\n\
+    generateSecondaryUV: 0\n\
+    useFileUnits: 1\n\
+    keepQuads: 0\n\
+    weldVertices: 1\n\
+    preserveHierarchy: 0\n\
+    skinWeightsMode: 0\n\
+    maxBonesPerVertex: 4\n\
+    minBoneWeight: 0.001\n\
+    meshOptimizationFlags: -1\n\
+    indexFormat: 0\n\
+    secondaryUVAngleDistortion: 8\n\
+    secondaryUVAreaDistortion: 15.000001\n\
+    secondaryUVHardAngle: 88\n\
+    secondaryUVPackMargin: 4\n\
+    useFileScale: 1\n\
+  tangentSpace:\n\
+    normalSmoothAngle: 60\n\
+    normalImportMode: 0\n\
+    tangentImportMode: 3\n\
+    normalCalculationMode: 4\n\
+    legacyComputeAllNormalsFromSmoothingGroupsWhenMeshHasBlendShapes: 0\n\
+    blendShapeNormalImportMode: 1\n\
+    normalSmoothingSource: 0\n\
+  referencedClips: []\n\
+  importAnimation: 0\n\
+  copyAvatar: 0\n\
+  humanDescription:\n\
+    serializedVersion: 3\n\
+    human: []\n\
+    skeleton: []\n\
+    armTwist: 0.5\n\
+    foreArmTwist: 0.5\n\
+    upperLegTwist: 0.5\n\
+    legTwist: 0.5\n\
+    armStretch: 0.05\n\
+    legStretch: 0.05\n\
+    feetSpacing: 0\n\
+    globalScale: 1\n\
+    rootMotionBoneName: \n\
+    hasTranslationDoF: 0\n\
+    hasExtraRoot: 0\n\
+    skeletonHasParents: 1\n\
+  lastHumanDescriptionAvatarSource: {{instanceID: 0}}\n\
+  animationType: 0\n\
+  humanoidOversampling: 1\n\
+  additionalBone: 0\n\
+  userData: \n\
+  assetBundleName: \n\
+  assetBundleVariant: \n"
         ),
         "wav" | "ogg" | "mp3" => format!(
             "fileFormatVersion: 2\nguid: {guid}\nAudioImporter:\n  externalObjects: {{}}\n  serializedVersion: 6\n  defaultSettings:\n    loadType: 0\n    sampleRateSetting: 0\n"
