@@ -21,7 +21,7 @@ use crate::unity::bundle::parse_unityfs;
 use crate::unity::il2cpp::parse_il2cpp_metadata;
 use crate::unity::meta::{
     deterministic_guid, finalize_assets_directory, sanitize_filename, scaffold_unity_project,
-    write_asset_meta, write_recovery_report, write_scene_yaml,
+    write_asset_meta, write_model_meta, write_recovery_report, write_scene_yaml,
 };
 use crate::unity::mono::{is_user_assembly, parse_dotnet_assembly, render_cs_stub, run_ilspycmd};
 use crate::unity::scene_assets::{
@@ -444,7 +444,7 @@ pub fn run_recovery(
                                 stats.warnings += 1;
                             } else {
                                 if options.generate_unity_project {
-                                    let _ = write_asset_meta(&out_path, &guid_key);
+                                    let _ = write_model_meta(&out_path, &guid_key, &mesh.name);
                                 }
                                 mesh_guids.insert(obj.path_id, deterministic_guid(&guid_key));
                                 stats.meshes_exported += 1;
@@ -454,9 +454,10 @@ pub fn run_recovery(
                                 let fbx_text = render_ascii_fbx(&mesh);
                                 if fs::write(&fbx_path, fbx_text).is_ok() {
                                     if options.generate_unity_project {
-                                        let _ = write_asset_meta(
+                                        let _ = write_model_meta(
                                             &fbx_path,
                                             &format!("fbx:{source_label}:{}", obj.path_id),
+                                            &mesh.name,
                                         );
                                     }
                                     stats.fbx_exported += 1;
@@ -882,46 +883,58 @@ pub fn run_recovery(
                                         || ty.namespace.starts_with("Mono.")
                                         || ty.namespace.starts_with("Microsoft.")
                                         || ty.namespace.starts_with("Internal.")
+                                        || ty.name.starts_with("__")
+                                        || ty.name.contains("StaticArrayInitTypeSize")
+                                        || ty.name.contains("___Internal")
+                                        || ty.name.contains('<')
+                                        || ty.name.contains('>')
                                     {
                                         continue;
                                     }
-                                    let ns_dir = if ty.namespace.is_empty() {
+                                    let clean_ns = sanitize_cs_namespace(&ty.namespace);
+                                    let ns_dir = if clean_ns.is_empty() {
                                         stub_dir.clone()
                                     } else {
                                         let mut d = stub_dir.clone();
-                                        for seg in ty.namespace.split('.') {
+                                        for seg in clean_ns.split('.') {
                                             d.push(sanitize_filename(seg));
                                         }
                                         d
                                     };
                                     let _ = fs::create_dir_all(&ns_dir);
-                                    let clean_type = sanitize_filename(ty.name.split('`').next().unwrap_or(&ty.name));
-                                    let p = ns_dir.join(format!("{clean_type}.cs"));
+                                    let clean_type = sanitize_cs_ident(ty.name.split('`').next().unwrap_or(&ty.name));
+                                    let p = ns_dir.join(format!("{}.cs", sanitize_filename(&clean_type)));
                                     let mut body = String::from(
                                         "// Recovered IL2CPP metadata stub (native C++ bodies cannot be auto-restored to original C#)\nusing System;\nusing UnityEngine;\n\n",
                                     );
-                                    let indent = if ty.namespace.is_empty() {
+                                    let indent = if clean_ns.is_empty() {
                                         ""
                                     } else {
-                                        body.push_str(&format!("namespace {}\n{{\n", ty.namespace));
+                                        body.push_str(&format!("namespace {clean_ns}\n{{\n"));
                                         "    "
                                     };
                                     body.push_str(&format!("{indent}public class {clean_type}\n{indent}{{\n"));
+                                    let mut used_members: HashSet<String> = HashSet::new();
+                                    used_members.insert(clean_type.clone());
                                     for f in &ty.fields {
-                                        let cf = sanitize_filename(f);
-                                        body.push_str(&format!("{indent}    public object {cf};\n"));
+                                        let cf = sanitize_cs_ident(f);
+                                        if used_members.insert(cf.clone()) {
+                                            body.push_str(&format!("{indent}    public object {cf};\n"));
+                                        }
                                     }
                                     if !ty.fields.is_empty() && !ty.methods.is_empty() {
                                         body.push('\n');
                                     }
                                     for m in &ty.methods {
-                                        let cm = sanitize_filename(m);
-                                        body.push_str(&format!(
-                                            "{indent}    public void {cm}() {{ /* IL2CPP native code */ }}\n"
-                                        ));
+                                        let cm = sanitize_cs_ident(m);
+                                        if used_members.insert(cm.clone()) {
+                                            body.push_str(&format!(
+                                                "{indent}    public void {cm}() {{ /* IL2CPP native code */ }}\n"
+                                            ));
+                                        }
                                     }
                                     body.push_str(&format!("{indent}}}\n"));
-                                    if !ty.namespace.is_empty() {
+                                    if !clean_ns.is_empty() {
                                         body.push_str("}\n");
                                     }
                                     if fs::write(&p, body).is_ok() {
@@ -1050,6 +1063,44 @@ pub fn run_recovery(
         report_file,
         stats,
     });
+}
+
+fn sanitize_cs_namespace(raw: &str) -> String {
+    raw.split('.')
+        .filter(|seg| !seg.trim().is_empty())
+        .map(sanitize_cs_ident)
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
+fn sanitize_cs_ident(raw: &str) -> String {
+    let head = raw.split('`').next().unwrap_or(raw);
+    let mut s: String = head
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' })
+        .collect();
+    if s.is_empty() {
+        return "Unknown".into();
+    }
+    if s.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) {
+        s.insert(0, '_');
+    }
+    const KEYWORDS: &[&str] = &[
+        "abstract", "as", "base", "bool", "break", "byte", "case", "catch", "char", "checked",
+        "class", "const", "continue", "decimal", "default", "delegate", "do", "double", "else",
+        "enum", "event", "explicit", "extern", "false", "finally", "fixed", "float", "for",
+        "foreach", "goto", "if", "implicit", "in", "int", "interface", "internal", "is", "lock",
+        "long", "namespace", "new", "null", "object", "operator", "out", "override", "params",
+        "private", "protected", "public", "readonly", "ref", "return", "sbyte", "sealed", "short",
+        "sizeof", "stackalloc", "static", "string", "struct", "switch", "this", "throw", "true",
+        "try", "typeof", "uint", "ulong", "unchecked", "unsafe", "ushort", "using", "virtual",
+        "void", "volatile", "while",
+    ];
+    if KEYWORDS.contains(&s.as_str()) {
+        format!("@{s}")
+    } else {
+        s
+    }
 }
 
 fn unique_name(used: &mut HashSet<String>, prefix: &str, raw_name: &str, path_id: i64) -> String {

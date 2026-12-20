@@ -17,6 +17,120 @@ pub fn deterministic_guid(key: &str) -> String {
     format!("{h1:016x}{h2:016x}")
 }
 
+/// Writes a complete Unity 6 `ModelImporter` `.meta` file that pins `fileID: 4300000`
+/// to `mesh_name` via `internalIDToNameTable`, so every `.prefab` resolves its Mesh cleanly!
+pub fn write_model_meta(asset_path: &Path, guid_key: &str, mesh_name: &str) -> Result<(), String> {
+    let meta_path = format!("{}.meta", asset_path.display());
+    let guid = deterministic_guid(guid_key);
+    let clean_mesh: String = mesh_name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+        .collect();
+    let table = if clean_mesh.is_empty() {
+        "  internalIDToNameTable: []".to_string()
+    } else {
+        format!("  internalIDToNameTable:\n  - first:\n      43: 4300000\n    second: {clean_mesh}")
+    };
+    let content = format!(
+r#"fileFormatVersion: 2
+guid: {guid}
+ModelImporter:
+  serializedVersion: 25
+{table}
+  externalObjects: {{}}
+  materials:
+    materialImportMode: 2
+    materialName: 0
+    materialSearch: 1
+    materialLocation: 1
+  animations:
+    legacyGenerateAnimations: 4
+    bakeSimulation: 0
+    resampleCurves: 1
+    optimizeGameObjects: 0
+    motionNodeName: 
+    rigImportErrors: 
+    rigImportWarnings: 
+    animationImportErrors: 
+    animationImportWarnings: 
+    animationRetargetingWarnings: 
+    animationDoRetargetingWarnings: 0
+    importAnimatedCustomProperties: 0
+    importConstraints: 0
+    animationCompression: 1
+    animationRotationError: 0.5
+    animationPositionError: 0.5
+    animationScaleError: 0.5
+    animationWrapMode: 0
+    extraExposedTransformPaths: []
+    extraUserProperties: []
+    clipAnimations: []
+    isReadable: 0
+  meshes:
+    lODScreenPercentages: []
+    globalScale: 1
+    meshCompression: 0
+    addColliders: 0
+    useSRGBMaterialColor: 1
+    importVisibility: 1
+    importBlendShapes: 1
+    importCameras: 0
+    importLights: 0
+    swapUVChannels: 0
+    generateSecondaryUV: 0
+    useFileUnits: 1
+    keepQuads: 0
+    weldVertices: 1
+    preserveHierarchy: 0
+    skinWeightsMode: 0
+    maxBonesPerVertex: 4
+    minBoneWeight: 0.001
+    meshOptimizationFlags: -1
+    indexFormat: 0
+    secondaryUVAngleDistortion: 8
+    secondaryUVAreaDistortion: 15.000001
+    secondaryUVHardAngle: 88
+    secondaryUVPackMargin: 4
+    useFileScale: 1
+  tangentSpace:
+    normalSmoothAngle: 60
+    normalImportMode: 0
+    tangentImportMode: 3
+    normalCalculationMode: 4
+    legacyComputeAllNormalsFromSmoothingGroupsWhenMeshHasBlendShapes: 0
+    blendShapeNormalImportMode: 1
+    normalSmoothingSource: 0
+  referencedClips: []
+  importAnimation: 0
+  copyAvatar: 0
+  humanDescription:
+    serializedVersion: 3
+    human: []
+    skeleton: []
+    armTwist: 0.5
+    foreArmTwist: 0.5
+    upperLegTwist: 0.5
+    legTwist: 0.5
+    armStretch: 0.05
+    legStretch: 0.05
+    feetSpacing: 0
+    globalScale: 1
+    rootMotionBoneName: 
+    hasTranslationDoF: 0
+    hasExtraRoot: 0
+    skeletonHasParents: 1
+  lastHumanDescriptionAvatarSource: {{instanceID: 0}}
+  animationType: 0
+  humanoidOversampling: 1
+  additionalBone: 0
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+"#
+    );
+    fs::write(&meta_path, content).map_err(|e| format!("failed to write model meta {meta_path}: {e}"))
+}
+
 pub fn write_asset_meta(asset_path: &Path, guid_key: &str) -> Result<(), String> {
     let meta_path = format!("{}.meta", asset_path.display());
     let ext = asset_path
@@ -26,105 +140,13 @@ pub fn write_asset_meta(asset_path: &Path, guid_key: &str) -> Result<(), String>
         .to_ascii_lowercase();
     let guid = deterministic_guid(guid_key);
 
+    match ext.as_str() {
+        "obj" | "fbx" => return write_model_meta(asset_path, guid_key, ""),
+        _ => {}
+    }
     let content = match ext.as_str() {
         "png" | "jpg" | "jpeg" | "tga" => format!(
             "fileFormatVersion: 2\nguid: {guid}\nTextureImporter:\n  internalIDToNameTable: []\n  externalObjects: {{}}\n  serializedVersion: 12\n  mipmapLimitGroupName: \n  pSDRemoveMatte: 0\n  isReadable: 1\n  alphaIsTransparency: 1\n  textureType: 0\n"
-        ),
-        "obj" | "fbx" => format!(
-            "fileFormatVersion: 2\n\
-guid: {guid}\n\
-ModelImporter:\n\
-  serializedVersion: 25\n\
-  internalIDToNameTable: []\n\
-  externalObjects: {{}}\n\
-  materials:\n\
-    materialImportMode: 2\n\
-    materialName: 0\n\
-    materialSearch: 1\n\
-    materialLocation: 1\n\
-  animations:\n\
-    legacyGenerateAnimations: 4\n\
-    bakeSimulation: 0\n\
-    resampleCurves: 1\n\
-    optimizeGameObjects: 0\n\
-    motionNodeName: \n\
-    rigImportErrors: \n\
-    rigImportWarnings: \n\
-    animationImportErrors: \n\
-    animationImportWarnings: \n\
-    animationRetargetingWarnings: \n\
-    animationDoRetargetingWarnings: 0\n\
-    importAnimatedCustomProperties: 0\n\
-    importConstraints: 0\n\
-    animationCompression: 1\n\
-    animationRotationError: 0.5\n\
-    animationPositionError: 0.5\n\
-    animationScaleError: 0.5\n\
-    animationWrapMode: 0\n\
-    extraExposedTransformPaths: []\n\
-    extraUserProperties: []\n\
-    clipAnimations: []\n\
-    isReadable: 0\n\
-  meshes:\n\
-    lODScreenPercentages: []\n\
-    globalScale: 1\n\
-    meshCompression: 0\n\
-    addColliders: 0\n\
-    useSRGBMaterialColor: 1\n\
-    importVisibility: 1\n\
-    importBlendShapes: 1\n\
-    importCameras: 0\n\
-    importLights: 0\n\
-    swapUVChannels: 0\n\
-    generateSecondaryUV: 0\n\
-    useFileUnits: 1\n\
-    keepQuads: 0\n\
-    weldVertices: 1\n\
-    preserveHierarchy: 0\n\
-    skinWeightsMode: 0\n\
-    maxBonesPerVertex: 4\n\
-    minBoneWeight: 0.001\n\
-    meshOptimizationFlags: -1\n\
-    indexFormat: 0\n\
-    secondaryUVAngleDistortion: 8\n\
-    secondaryUVAreaDistortion: 15.000001\n\
-    secondaryUVHardAngle: 88\n\
-    secondaryUVPackMargin: 4\n\
-    useFileScale: 1\n\
-  tangentSpace:\n\
-    normalSmoothAngle: 60\n\
-    normalImportMode: 0\n\
-    tangentImportMode: 3\n\
-    normalCalculationMode: 4\n\
-    legacyComputeAllNormalsFromSmoothingGroupsWhenMeshHasBlendShapes: 0\n\
-    blendShapeNormalImportMode: 1\n\
-    normalSmoothingSource: 0\n\
-  referencedClips: []\n\
-  importAnimation: 0\n\
-  copyAvatar: 0\n\
-  humanDescription:\n\
-    serializedVersion: 3\n\
-    human: []\n\
-    skeleton: []\n\
-    armTwist: 0.5\n\
-    foreArmTwist: 0.5\n\
-    upperLegTwist: 0.5\n\
-    legTwist: 0.5\n\
-    armStretch: 0.05\n\
-    legStretch: 0.05\n\
-    feetSpacing: 0\n\
-    globalScale: 1\n\
-    rootMotionBoneName: \n\
-    hasTranslationDoF: 0\n\
-    hasExtraRoot: 0\n\
-    skeletonHasParents: 1\n\
-  lastHumanDescriptionAvatarSource: {{instanceID: 0}}\n\
-  animationType: 0\n\
-  humanoidOversampling: 1\n\
-  additionalBone: 0\n\
-  userData: \n\
-  assetBundleName: \n\
-  assetBundleVariant: \n"
         ),
         "wav" | "ogg" | "mp3" => format!(
             "fileFormatVersion: 2\nguid: {guid}\nAudioImporter:\n  externalObjects: {{}}\n  serializedVersion: 6\n  defaultSettings:\n    loadType: 0\n    sampleRateSetting: 0\n"
